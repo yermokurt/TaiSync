@@ -14,12 +14,22 @@ export default async function AppLayout({
     redirect('/login')
   }
 
-  // Check if user is a trip member
-  const { data: member } = await supabase
-    .from('trip_members')
-    .select('role, trip_id')
-    .eq('user_id', user.id)
-    .single()
+  // Fetch both profile and trip member
+  const [profileResult, memberResult] = await Promise.all([
+    supabase.from('profiles').select('status').eq('id', user.id).single(),
+    supabase
+      .from('trip_members')
+      .select('role, trip_id')
+      .eq('user_id', user.id)
+      .single()
+  ])
+
+  const profile = profileResult.data
+  const member = memberResult.data
+
+  if (!profile || profile.status !== 'active') {
+    redirect(`/pending-approval?status=${profile?.status ?? 'pending'}`)
+  }
 
   if (!member) {
     redirect('/login?error=not_member')

@@ -32,7 +32,7 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     const supabase = createClient()
     const { data } = await supabase
       .from('member_locations')
-      .select('*, profile:profiles(*)')
+      .select('*, profile:profiles!user_id(*)')
       .eq('trip_id', tripId)
       .eq('is_sharing', true)
 

@@ -1,9 +1,18 @@
 import { createClient } from '@/lib/supabase/client'
 
 /**
- * Fetch the latest cached exchange rate from Supabase.
- * Fallback to 1.72 (TWD/NTD to PHP) or 0.58 (PHP to TWD/NTD) if missing.
+ * ============================================================
+ * TAIYNC CURRENCY CONVERSION CONVENTION
+ * ============================================================
+ * Exchange rates are stored in the format:
+ *   1 NTD = X PHP  (Example: 1 NTD = 1.70 PHP)
+ *
+ * Rules:
+ *   PHP -> NTD: amountNTD = amountPHP / exchangeRate
+ *   NTD -> PHP: amountPHP = amountNTD * exchangeRate
+ * ============================================================
  */
+
 export async function getExchangeRate(from: string, to: string): Promise<number> {
   const cleanFrom = from.toUpperCase()
   const cleanTo = to.toUpperCase()
@@ -37,15 +46,19 @@ export async function getExchangeRate(from: string, to: string): Promise<number>
   }
 }
 
+export function roundToTwoDecimals(num: number): number {
+  return Math.round((num + Number.EPSILON) * 100) / 100
+}
+
 /**
  * Direct currency conversion utility.
  * NTD -> PHP: amount * rate
  * PHP -> NTD: amount / rate
  */
 export function convertNtdToPhp(amountNtd: number, rateNtdToPhp: number): number {
-  return amountNtd * rateNtdToPhp
+  return roundToTwoDecimals(amountNtd * rateNtdToPhp)
 }
 
 export function convertPhpToNtd(amountPhp: number, rateNtdToPhp: number): number {
-  return rateNtdToPhp > 0 ? amountPhp / rateNtdToPhp : 0
+  return rateNtdToPhp > 0 ? roundToTwoDecimals(amountPhp / rateNtdToPhp) : 0
 }

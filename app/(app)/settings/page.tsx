@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { User, Users, LogOut, Crown, UserMinus, Mail, ChevronRight, Shield, Globe, Sun, Moon, Laptop, Plus, X, Coins } from 'lucide-react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { useTheme } from 'next-themes'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
@@ -55,7 +56,7 @@ export default function SettingsPage() {
       if (memberResult.data?.trip_id) {
         const { data: membersData } = await supabase
           .from('trip_members')
-          .select('*, profile:profiles(*)')
+          .select('*, profile:profiles!user_id(*)')
           .eq('trip_id', memberResult.data.trip_id)
         setMembers((membersData ?? []) as any[])
       }
@@ -74,12 +75,6 @@ export default function SettingsPage() {
     if (!tripId || !inviteEmail.trim() || userRole !== 'owner') return
     setInviteLoading(true)
     setInviteMessage(null)
-
-    if (members.length >= 6) {
-      setInviteMessage({ type: 'error', text: 'Maximum 6 members reached.' })
-      setInviteLoading(false)
-      return
-    }
 
     // Look up user by email
     const { data: targetProfile } = await supabase
@@ -116,12 +111,12 @@ export default function SettingsPage() {
     })
 
     if (error) {
-      setInviteMessage({ type: 'error', text: error.message.includes('Maximum') ? 'Maximum 6 members reached.' : 'Failed to invite member.' })
+      setInviteMessage({ type: 'error', text: 'Failed to invite member.' })
     } else {
       setInviteMessage({ type: 'success', text: `Successfully invited ${inviteEmail}!` })
       setInviteEmail('')
       // Refresh members
-      const { data: membersData } = await supabase.from('trip_members').select('*, profile:profiles(*)').eq('trip_id', tripId)
+      const { data: membersData } = await supabase.from('trip_members').select('*, profile:profiles!user_id(*)').eq('trip_id', tripId)
       setMembers((membersData ?? []) as any[])
     }
 
@@ -284,18 +279,37 @@ export default function SettingsPage() {
           </div>
         )}
 
+        {/* Admin Dashboard (Owner or Admin Only) */}
+        {(userRole === 'owner' || userRole === 'admin') && (
+          <div className="glass-card p-5 border-white/5 dark:border-white/10 shadow-md bg-gradient-to-br from-blue-500/5 via-transparent to-cyan-500/5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield size={16} className="text-blue-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-white">Admin User Control</h3>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">Approve and activate new registered users</p>
+                </div>
+              </div>
+              <Link
+                href="/admin/users"
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-[10px] font-bold shadow-md hover:shadow-lg hover:shadow-blue-500/25 transition-all flex items-center gap-1"
+              >
+                <span>Manage Users</span>
+                <ChevronRight size={10} />
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* Group 2: Trip Members Squad Panel */}
         <div className="glass-card p-5 border-white/5 dark:border-white/10 shadow-md space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Users size={14} className="text-teal-400" />
-              <span>Trip Squad ({members.length}/6)</span>
+              <span>Trip Squad ({members.length})</span>
             </h3>
-            <span className={cn(
-              'text-[10px] font-bold px-2 py-0.5 rounded-full border',
-              members.length >= 6 ? 'bg-rose-500/10 border-rose-500/20 text-rose-500' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'
-            )}>
-              {members.length >= 6 ? 'Full' : 'Open Slots'}
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-blue-500/10 border-blue-500/20 text-blue-400">
+              Approved Members
             </span>
           </div>
 
@@ -324,7 +338,7 @@ export default function SettingsPage() {
           </div>
 
           {/* Invitation block (owner only) */}
-          {isOwner && members.length < 6 && (
+          {isOwner && (
             <div className="pt-3 border-t border-slate-500/10">
               <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-2">Invite Traveler by Email</label>
               <div className="flex gap-2">

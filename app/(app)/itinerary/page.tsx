@@ -265,44 +265,46 @@ export default function ItineraryPage() {
   return (
     <div className="min-h-dvh pb-32">
       {/* Day selector - sticky glass layout */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 z-20 backdrop-blur-md bg-transparent px-4 py-4 border-b border-white/5">
-        <div className="flex gap-2.5 overflow-x-auto scrollbar-x pb-1">
-          {DAY_LABELS.map((d) => {
-            const day = days.find(dd => dd.day_number === d.day)
-            const count = day?.activities?.length ?? 0
-            const isSelected = selectedDay === d.day
-            return (
-              <button
-                key={d.day}
-                onClick={() => setSelectedDay(d.day)}
-                className={cn(
-                  'flex flex-col items-start gap-1 px-4 py-3 rounded-2xl shrink-0 transition-all duration-300 relative border overflow-hidden min-w-[105px]',
-                  isSelected 
-                    ? 'bg-gradient-to-br from-blue-500/25 to-cyan-500/25 border-blue-500/40 text-white shadow-[0_8px_30px_rgb(59,130,246,0.15)] backdrop-blur-md' 
-                    : 'glass-card border-transparent text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                )}
-              >
-                {/* Active gradient background accent */}
-                {isSelected && (
-                  <div className="absolute inset-0 bg-gradient-to-br from-blue-500/10 to-cyan-500/10 -z-10" />
-                )}
-                <div className="flex justify-between items-center w-full">
-                  <span className={cn('text-[10px] font-semibold tracking-wider uppercase', isSelected ? 'text-blue-400' : 'text-slate-500')}>{d.date}</span>
-                  <span className="text-sm">{d.emoji}</span>
-                </div>
-                <span className={cn('text-sm font-bold', isSelected ? 'text-white' : 'text-slate-800 dark:text-slate-100')}>Day {d.day}</span>
-                
-                {count > 0 && (
-                  <span className={cn(
-                    'text-[9px] font-medium px-2 py-0.5 rounded-full mt-1', 
-                    isSelected ? 'bg-blue-500/35 text-blue-200 border border-blue-400/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                  )}>
-                    {count} {count === 1 ? 'stop' : 'stops'}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 z-20 backdrop-blur-md bg-transparent py-4 border-b border-white/5">
+        <div className="max-w-4xl mx-auto overflow-x-auto scrollbar-x px-4">
+          <div className="flex gap-2.5 pb-1 justify-start md:justify-center min-w-max">
+            {DAY_LABELS.map((d) => {
+              const day = days.find(dd => dd.day_number === d.day)
+              const count = day?.activities?.length ?? 0
+              const isSelected = selectedDay === d.day
+              return (
+                <button
+                  key={d.day}
+                  onClick={() => setSelectedDay(d.day)}
+                  className={cn(
+                    'flex flex-col items-start gap-1 px-4 py-3 rounded-2xl shrink-0 transition-all duration-300 relative border overflow-hidden min-w-[105px]',
+                    isSelected 
+                      ? 'bg-gradient-to-br from-blue-500/25 to-cyan-500/25 border-blue-500/40 text-white shadow-[0_8px_30px_rgb(59,130,246,0.15)] backdrop-blur-md' 
+                      : 'glass-card border-transparent text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  )}
+                >
+                  {/* Active gradient background accent */}
+                  {isSelected && (
+                    <div className="absolute inset-0 bg-gradient-to-br from-blue-500/10 to-cyan-500/10 -z-10" />
+                  )}
+                  <div className="flex justify-between items-center w-full">
+                    <span className={cn('text-[10px] font-semibold tracking-wider uppercase', isSelected ? 'text-blue-400' : 'text-slate-500')}>{d.date}</span>
+                    <span className="text-sm">{d.emoji}</span>
+                  </div>
+                  <span className={cn('text-sm font-bold', isSelected ? 'text-white' : 'text-slate-800 dark:text-slate-100')}>Day {d.day}</span>
+                  
+                  {count > 0 && (
+                    <span className={cn(
+                      'text-[9px] font-medium px-2 py-0.5 rounded-full mt-1', 
+                      isSelected ? 'bg-blue-500/35 text-blue-200 border border-blue-400/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    )}>
+                      {count} {count === 1 ? 'stop' : 'stops'}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
         </div>
       </div>
 
@@ -386,7 +388,7 @@ export default function ItineraryPage() {
         ) : (
           <div className="relative">
             {/* Vertical connecting line */}
-            <div className="absolute left-6 md:left-24 top-6 bottom-6 w-0.5 bg-gradient-to-b from-blue-500/40 via-cyan-500/30 to-slate-500/10 rounded-full" />
+            <div className="absolute left-6 md:left-28 top-6 bottom-6 w-0.5 bg-gradient-to-b from-blue-500/40 via-cyan-500/30 to-slate-500/10 rounded-full" />
 
             <Reorder.Group 
               axis="y" 

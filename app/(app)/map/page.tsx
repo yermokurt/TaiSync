@@ -88,6 +88,7 @@ export default function MapPage() {
 
   // ── MRT toggle ────────────────────────────────────────────────────────────
   const [mrtVisible, setMrtVisible] = useState(false)
+  const [mapLanguage, setMapLanguage] = useState<'en' | 'zh'>('en')
 
   // ── Sheet / tab state ─────────────────────────────────────────────────────
   const [activeTab,        setActiveTab]        = useState<TabState>('discover')
@@ -124,7 +125,7 @@ export default function MapPage() {
       setTripId(member.trip_id)
 
       const { data: membersData } = await supabase
-        .from('trip_members').select('*, profile:profiles(*)').eq('trip_id', member.trip_id)
+        .from('trip_members').select('*, profile:profiles!user_id(*)').eq('trip_id', member.trip_id)
       if (!active) return
       setMembers((membersData ?? []) as any[])
 
@@ -286,9 +287,27 @@ export default function MapPage() {
             <Users size={11} /> Squad Presence ({onlineMembers.length} sharing location)
           </p>
           {members.map((m, i) => {
-            const isOnline = memberLocations.some(l => l.user_id === m.user_id)
+            const loc = memberLocations.find(l => l.user_id === m.user_id)
+            const isOnline = !!loc
             return (
-              <div key={m.user_id} className="flex items-center gap-3 p-2.5 rounded-2xl glass-card bg-slate-500/5 border-transparent">
+              <button
+                key={m.user_id}
+                disabled={!isOnline}
+                onClick={() => {
+                  if (loc) {
+                    setMapCenter([loc.latitude, loc.longitude])
+                    setMapZoom(16)
+                    setSelectedMember({ member: m as any, location: loc })
+                    setSheetState('half')
+                  }
+                }}
+                className={cn(
+                  "w-full flex items-center gap-3 p-2.5 rounded-2xl border text-left transition-all duration-200 select-none",
+                  isOnline 
+                    ? "glass-card bg-slate-500/5 hover:bg-slate-500/10 border-transparent hover:border-blue-500/20 active:scale-[0.99] cursor-pointer"
+                    : "bg-slate-500/5 border-transparent opacity-60 cursor-not-allowed"
+                )}
+              >
                 <Avatar profile={m.profile} size="sm" index={i} showStatus />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -298,12 +317,12 @@ export default function MapPage() {
                   <p className="text-[10px] text-slate-400 truncate">{m.profile?.email}</p>
                 </div>
                 <span className={cn(
-                  'text-[9px] px-2 py-0.5 rounded-full font-semibold',
+                  'text-[9px] px-2 py-0.5 rounded-full font-semibold shrink-0',
                   isOnline ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-500/10 text-slate-400'
                 )}>
                   {isOnline ? 'Sharing' : 'Offline'}
                 </span>
-              </div>
+              </button>
             )
           })}
         </div>
@@ -567,7 +586,16 @@ export default function MapPage() {
                   : 'bg-gradient-to-r from-blue-500 to-cyan-500 border-transparent text-white'
               )}
             >
-              {isSharing ? <><XCircle size={13} /> Stop Sharing</> : <><Share2 size={13} /> Share Location</>}
+              {isSharing ? <><XCircle size={13} /> Stop</> : <><Share2 size={13} /> Share</>}
+            </button>
+
+            {/* Language Toggle */}
+            <button
+              onClick={() => setMapLanguage(l => l === 'en' ? 'zh' : 'en')}
+              className="px-2.5 py-2 rounded-xl text-xs font-bold border bg-slate-500/5 border-slate-500/10 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-all flex items-center gap-1"
+              title="Toggle Map Language"
+            >
+              🌐 {mapLanguage === 'en' ? 'EN' : 'ZH'}
             </button>
 
             {/* MRT toggle — desktop toolbar */}
@@ -582,7 +610,7 @@ export default function MapPage() {
               title="Toggle MRT Lines"
             >
               <Train size={13} />
-              <span className="hidden xl:inline">MRT</span>
+              <span>MRT</span>
             </button>
           </div>
         </div>
@@ -628,6 +656,15 @@ export default function MapPage() {
             <Share2 size={16} />
           </button>
 
+          {/* Language Toggle (Mobile) */}
+          <button
+            onClick={() => setMapLanguage(l => l === 'en' ? 'zh' : 'en')}
+            className="w-10 h-10 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center shadow-lg font-bold text-xs"
+            title="Toggle Map Language"
+          >
+            {mapLanguage === 'en' ? 'EN' : 'ZH'}
+          </button>
+
           {/* MRT toggle chip (mobile) */}
           <button
             onClick={() => setMrtVisible(v => !v)}
@@ -664,6 +701,7 @@ export default function MapPage() {
           userId={userId ?? ''}
           isDark={isDark}
           mrtVisible={mrtVisible}
+          mapLanguage={mapLanguage}
           onSelectMember={(member, location) => setSelectedMember({ member: member as any, location })}
           centerCoords={mapCenter}
           zoom={mapZoom}

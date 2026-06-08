@@ -156,6 +156,8 @@ interface GroupMapProps {
   onDatasetPlaceMarkerClick?: (id: string) => void
   /** Called when user clicks "Add to Trip" inside a dataset popup */
   onAddToTrip?: (place: TaiwanPlace) => void
+  /** Map display language */
+  mapLanguage?: 'en' | 'zh'
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -337,6 +339,7 @@ export default function GroupMap({
   onSavedPlaceMarkerClick,
   onDatasetPlaceMarkerClick,
   onAddToTrip,
+  mapLanguage = 'en',
 }: GroupMapProps) {
   const mapRef            = useRef<HTMLDivElement>(null)
   const mapInstanceRef    = useRef<ReturnType<typeof import('leaflet')['map']> | null>(null)
@@ -424,15 +427,23 @@ export default function GroupMap({
         zoomControl: true,
       })
 
-      // Carto Voyager — best free English-label coverage for Taiwan (no API key)
-      tileLayerRef.current = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        {
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-          subdomains: 'abcd',
-          maxZoom: 20,
-        }
-      ).addTo(map)
+      // Select initial tile server depending on mapLanguage
+      const initialUrl = mapLanguage === 'zh'
+        ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
+        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+      
+      const initialAttrib = mapLanguage === 'zh'
+        ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        : 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012';
+
+      const initialMaxZoom = mapLanguage === 'zh' ? 20 : 19;
+      const initialSubdomains = mapLanguage === 'zh' ? 'abcd' : 'abc';
+
+      tileLayerRef.current = L.tileLayer(initialUrl, {
+        attribution: initialAttrib,
+        maxZoom: initialMaxZoom,
+        subdomains: initialSubdomains,
+      }).addTo(map)
 
       // Map click listener — registered once
       map.on('click', (e: any) => onMapClickRef.current(e.latlng.lat, e.latlng.lng))
@@ -554,15 +565,34 @@ export default function GroupMap({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ── MRT visibility toggle (no map remount) ───────────────────────────────
+  // ── Map language switcher effect ─────────────────────────────────────────
   useEffect(() => {
-    if (!mapInstanceRef.current || !mrtLayerRef.current) return
-    if (mrtVisible) {
-      mapInstanceRef.current.addLayer(mrtLayerRef.current)
-    } else {
-      mapInstanceRef.current.removeLayer(mrtLayerRef.current)
-    }
-  }, [mrtVisible])
+    if (!mapInstanceRef.current || !tileLayerRef.current) return
+
+    // Remove existing layer
+    mapInstanceRef.current.removeLayer(tileLayerRef.current)
+
+    import('leaflet').then((LModule) => {
+      const L = LModule.default
+
+      const url = mapLanguage === 'zh'
+        ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
+        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+      
+      const attrib = mapLanguage === 'zh'
+        ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        : 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012';
+
+      const maxZoom = mapLanguage === 'zh' ? 20 : 19;
+      const subdomains = mapLanguage === 'zh' ? 'abcd' : 'abc';
+
+      tileLayerRef.current = L.tileLayer(url, {
+        attribution: attrib,
+        maxZoom: maxZoom,
+        subdomains: subdomains,
+      }).addTo(mapInstanceRef.current!)
+    })
+  }, [mapLanguage])
 
   // ── Member location markers (incremental) ────────────────────────────────
   useEffect(() => {

@@ -42,7 +42,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       supabase.from('profiles').select('*').eq('id', user.id).single(),
       supabase
         .from('trip_members')
-        .select('*, profile:profiles(*)')
+        .select('*, profile:profiles!user_id(*)')
         .eq('user_id', user.id)
         .single(),
     ])

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Plus, X, Wallet, Loader2, Trash2, TrendingUp, TrendingDown, Minus, ArrowRight, RefreshCw, BarChart3, PieChart as PieIcon, ListFilter, Users2 } from 'lucide-react'
+import { Plus, X, Wallet, Loader2, Trash2, TrendingUp, TrendingDown, Minus, ArrowRight, RefreshCw, BarChart3, PieChart as PieIcon, ListFilter, Users2, AlertCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -15,6 +15,7 @@ import { useCurrencyPreference } from '@/lib/hooks/useCurrencyPreference'
 import { useCurrencyConversion } from '@/lib/hooks/useCurrencyConversion'
 import { createClient } from '@/lib/supabase/client'
 import { cn, formatCurrency, getExpenseCategoryColor } from '@/lib/utils'
+import { convertNtdToPhp, convertPhpToNtd, roundToTwoDecimals } from '@/lib/currency'
 import Avatar from '@/components/shared/Avatar'
 import type { Profile, TripMember, ExpenseCategory } from '@/lib/types'
 
@@ -65,8 +66,10 @@ export default function ExpensesPage() {
   const [tripId, setTripId] = useState<string | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
   const [members, setMembers] = useState<(TripMember & { profile: Profile })[]>([])
+  const [inputCurrency, setInputCurrency] = useState<'NTD' | 'PHP'>('NTD')
   const [activeTab, setActiveTab] = useState<ViewTab>('expenses')
   const [deletingExpense, setDeletingExpense] = useState<string | null>(null)
+  const [splitError, setSplitError] = useState<string | null>(null)
   const [filterCategory, setFilterCategory] = useState<ExpenseCategory | 'all'>('all')
   const [mounted, setMounted] = useState(false)
   const { resolvedTheme } = useTheme()
@@ -84,6 +87,10 @@ export default function ExpensesPage() {
   const watchedSplitType = watch('split_type')
   const watchedAmountNtd = watch('amount_ntd')
   const watchedParticipants = watch('participants')
+
+  useEffect(() => {
+    setSplitError(null)
+  }, [watchedAmountNtd, watchedSplitType, watchedParticipants])
 
   // Clear or reset form when modal is opened for a new item
   useEffect(() => {
@@ -119,8 +126,9 @@ export default function ExpensesPage() {
 
       const { data: membersData } = await supabase
         .from('trip_members')
-        .select('*, profile:profiles(*)')
+        .select('*, profile:profiles!user_id!inner(*)')
         .eq('trip_id', member.trip_id)
+        .eq('profile.status', 'active')
       if (!active) return
       setMembers((membersData ?? []) as any[])
 
@@ -204,22 +212,77 @@ export default function ExpensesPage() {
 
   const onSubmit = async (data: ExpenseFormValues) => {
     if (!tripId || !userId) return
+
+    if (data.split_type === 'custom') {
+      const sum = data.participants
+        .filter(p => p.include)
+        .reduce((s, p) => s + (p.amount_ntd || 0), 0)
+      
+      const tolerance = 0.05
+      if (Math.abs(sum - data.amount_ntd) > tolerance) {
+        setSplitError(`The sum of individual splits (${sum.toFixed(2)} ${inputCurrency}) must equal the total expense amount (${data.amount_ntd.toFixed(2)} ${inputCurrency}).`)
+        return
+      }
+    }
+
+    setSplitError(null)
+
+    let finalAmountNtd = data.amount_ntd
+    let finalAmountPhp = convertNtdToPhp(data.amount_ntd, exchangeRateVal)
+    const rateToSave = exchangeRateVal
+
+    if (inputCurrency === 'PHP') {
+      finalAmountPhp = data.amount_ntd
+      finalAmountNtd = convertPhpToNtd(finalAmountPhp, exchangeRateVal)
+    } else {
+      finalAmountNtd = data.amount_ntd
+      finalAmountPhp = convertNtdToPhp(finalAmountNtd, exchangeRateVal)
+    }
+
     const selectedParticipants = data.participants.filter(p => p.include)
+    const participantShares = selectedParticipants.map(p => {
+      let pAmountNtd = 0
+      let pAmountPhp = 0
+
+      if (data.split_type === 'equal') {
+        pAmountNtd = roundToTwoDecimals(finalAmountNtd / selectedParticipants.length)
+        pAmountPhp = roundToTwoDecimals(finalAmountPhp / selectedParticipants.length)
+      } else {
+        if (inputCurrency === 'PHP') {
+          pAmountPhp = p.amount_ntd
+          pAmountNtd = convertPhpToNtd(pAmountPhp, exchangeRateVal)
+        } else {
+          pAmountNtd = p.amount_ntd
+          pAmountPhp = convertNtdToPhp(pAmountNtd, exchangeRateVal)
+        }
+      }
+
+      return {
+        user_id: p.user_id,
+        amount_ntd: pAmountNtd,
+        amount_php: pAmountPhp,
+      }
+    })
+
     await addExpense(tripId, userId, {
       title: data.title,
-      amount_ntd: data.amount_ntd,
+      amount_ntd: finalAmountNtd,
+      amount_php: finalAmountPhp,
+      exchange_rate: rateToSave,
       category: data.category,
       split_type: data.split_type,
       paid_by: data.paid_by,
       notes: data.notes,
       expense_date: data.expense_date,
-      participants: selectedParticipants.map(p => ({ user_id: p.user_id, amount_ntd: p.amount_ntd })),
+      participants: participantShares,
     })
     reset()
     closeAddExpense()
+    setInputCurrency('NTD')
   }
 
   const handleSelectPreset = (preset: typeof EXPENSE_PRESETS[0]) => {
+    setInputCurrency('NTD')
     reset({
       title: preset.title,
       amount_ntd: preset.amount_ntd,
@@ -729,9 +792,38 @@ export default function ExpensesPage() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Amount (NTD) *</label>
+                      <div className="flex justify-between items-center mb-1.5">
+                        <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Amount ({inputCurrency}) *</label>
+                        <div className="flex bg-slate-500/10 rounded-lg p-0.5 border border-white/5 select-none shrink-0">
+                          {(['NTD', 'PHP'] as const).map(curr => (
+                            <button
+                              key={curr}
+                              type="button"
+                              onClick={() => setInputCurrency(curr)}
+                              className={cn(
+                                'px-2 py-0.5 rounded-md text-[9px] font-bold transition-all',
+                                inputCurrency === curr
+                                  ? 'bg-blue-500 text-white shadow-sm'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              )}
+                            >
+                              {curr}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <input {...register('amount_ntd')} type="number" step="0.01" placeholder="0.00" className="input-base" />
                       {errors.amount_ntd && <p className="text-xs text-rose-500 mt-1 font-medium">{errors.amount_ntd.message}</p>}
+                      
+                      {watchedAmountNtd > 0 && (
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1.5 font-semibold">
+                          {inputCurrency === 'PHP' ? (
+                            <span>≈ {(watchedAmountNtd / exchangeRateVal).toFixed(2)} NTD</span>
+                          ) : (
+                            <span>≈ {(watchedAmountNtd * exchangeRateVal).toFixed(2)} PHP</span>
+                          )}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Date</label>
@@ -792,7 +884,11 @@ export default function ExpensesPage() {
                               checked={p.include} 
                               onChange={(e) => {
                                 const updated = [...watchedParticipants]
-                                updated[idx] = { ...updated[idx], include: e.target.checked }
+                                updated[idx] = { 
+                                  ...updated[idx], 
+                                  include: e.target.checked,
+                                  amount_ntd: e.target.checked ? updated[idx].amount_ntd : 0
+                                }
                                 setValue('participants', updated)
                               }} 
                               className="w-5 h-5 rounded-lg border-slate-500/30 accent-blue-500 cursor-pointer" 
@@ -800,20 +896,30 @@ export default function ExpensesPage() {
                             <Avatar profile={member.profile} size="sm" index={idx} />
                             <span className="text-xs font-bold text-slate-800 dark:text-slate-100 flex-1">{member.profile?.full_name?.split(' ')[0] ?? 'Member'}</span>
                             {watchedSplitType === 'custom' && (
-                              <input
-                                type="number"
-                                value={p.amount_ntd || ''}
-                                onChange={(e) => {
-                                  const updated = [...watchedParticipants]
-                                  updated[idx] = { ...updated[idx], amount_ntd: parseFloat(e.target.value) || 0 }
-                                  setValue('participants', updated)
-                                }}
-                                placeholder="0.00"
-                                className="w-24 text-right text-xs border border-slate-500/10 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-400 bg-slate-900/20 text-slate-200"
-                              />
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  disabled={!p.include}
+                                  value={p.include ? (p.amount_ntd || '') : ''}
+                                  onChange={(e) => {
+                                    const updated = [...watchedParticipants]
+                                    updated[idx] = { ...updated[idx], amount_ntd: parseFloat(e.target.value) || 0 }
+                                    setValue('participants', updated)
+                                  }}
+                                  placeholder="0.00"
+                                  className="w-24 text-right text-xs border border-slate-500/10 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-400 bg-slate-900/20 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                                />
+                                <span className="text-[10px] text-slate-400 font-bold">{inputCurrency}</span>
+                              </div>
                             )}
                             {watchedSplitType === 'equal' && p.include && (
-                              <span className="text-xs text-blue-400 font-extrabold">{formatCurrency(p.amount_ntd)}</span>
+                              <span className="text-xs text-blue-400 font-extrabold">
+                                {inputCurrency === 'PHP' ? (
+                                  <span>{formatCurrency(p.amount_ntd, 'PHP')}</span>
+                                ) : (
+                                  <span>{formatCurrency(p.amount_ntd)}</span>
+                                )}
+                              </span>
                             )}
                           </div>
                         )
@@ -824,7 +930,13 @@ export default function ExpensesPage() {
                     <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Notes</label>
                     <input {...register('notes')} placeholder="Any note (e.g. taxi split details)..." className="input-base" />
                   </div>
-                  <button type="submit" className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white font-bold text-sm shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all">
+                  {splitError && (
+                    <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 dark:text-rose-400 text-xs font-semibold flex items-center gap-2">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span>{splitError}</span>
+                    </div>
+                  )}
+                  <button type="submit" className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white font-bold text-sm shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all cursor-pointer">
                     Add Expense
                   </button>
                 </form>

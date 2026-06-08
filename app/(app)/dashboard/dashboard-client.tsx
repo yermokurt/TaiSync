@@ -455,7 +455,7 @@ export default function DashboardClient({
           </motion.div>
         </div>
 
-        {/* COLUMN 2: QUICK ACTIONS & LIVE FEED */}
+        {/* COLUMN 2: QUICK ACTIONS & BUDGET / STATS SUMMARIES */}
         <div className="space-y-6">
           
           {/* QUICK ACTIONS GRID CONTAINER */}
@@ -487,6 +487,76 @@ export default function DashboardClient({
             </div>
           </motion.div>
 
+          {/* BUDGET Spending SUMMARY CARD */}
+          <motion.div variants={itemVariants}>
+            <div className="glass-card p-5 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
+              <div className="flex items-center justify-between mb-4 select-none">
+                <div className="flex items-center gap-2">
+                  <Wallet size={16} className="text-cyan-500" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Budget & Expenses</span>
+                </div>
+                <Link href="/expenses" className="text-xs text-blue-400 hover:text-blue-300 font-bold hover:underline">
+                  View all
+                </Link>
+              </div>
+
+              <div className="mb-4">
+                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block select-none">Total Spent</span>
+                <span className="text-3xl font-black text-slate-800 dark:text-white mt-1 block truncate">
+                  {stats ? formatCurrency(convert(stats.totalExpenses), currency) : formatCurrency(0, currency)}
+                </span>
+              </div>
+
+              <div className="space-y-2.5 mt-4 pt-4 border-t border-slate-500/10">
+                <span className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-2 select-none">Recent Group Expenses</span>
+                {recentExpenses.length === 0 ? (
+                  <p className="text-[10px] text-slate-400 py-3 text-center">No expenses logged yet</p>
+                ) : (
+                  recentExpenses.slice(0, 3).map(expense => (
+                    <div key={expense.id} className="flex justify-between items-center bg-black/5 dark:bg-white/5 p-3 rounded-2xl text-xs font-semibold">
+                      <div className="min-w-0 pr-2">
+                        <p className="font-bold text-slate-800 dark:text-slate-200 truncate">{expense.paid_by_profile?.full_name?.split(' ')[0] ?? 'Someone'}</p>
+                        <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5 truncate flex items-center gap-1 font-semibold">
+                          <span>{expense.title}</span>
+                          <span>•</span>
+                          <span className="capitalize">{expense.category}</span>
+                        </p>
+                      </div>
+                      <span className="font-mono text-slate-900 dark:text-slate-200 shrink-0 font-bold">
+                        {formatCurrency(convert(expense.amount_ntd), currency)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </motion.div>
+
+          {/* PLACES & ITINERARY SUMMARY CARD */}
+          <motion.div variants={itemVariants}>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="glass-card p-4 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Places Pin</span>
+                <span className="text-2xl font-black text-slate-800 dark:text-white mt-1.5 block">
+                  {stats?.placesCount ?? 0}
+                </span>
+                <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 block font-semibold leading-relaxed">Taiwan landmarks</span>
+              </div>
+              <div className="glass-card p-4 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Stops Scheduled</span>
+                <span className="text-2xl font-black text-slate-800 dark:text-white mt-1.5 block">
+                  {stats?.activitiesCount ?? 0}
+                </span>
+                <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 block font-semibold leading-relaxed">Itinerary stops</span>
+              </div>
+            </div>
+          </motion.div>
+
+        </div>
+
+        {/* COLUMN 3: LIVE ACTIVITY FEED */}
+        <div className="space-y-6">
+          
           {/* REALTIME TIMELINE ACTIVITY FEED */}
           <motion.div variants={itemVariants} className="h-full">
             <div className="glass-card p-5 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md h-full flex flex-col min-h-[420px]">
@@ -639,101 +709,6 @@ export default function DashboardClient({
                   </div>
                 </div>
               )}
-            </div>
-          </motion.div>
-        </div>
-
-        {/* COLUMN 3: PACKING PROGRESS & BUDGET Spending SUMMARIES */}
-        <div className="space-y-6">
-          
-          {/* PACKING PROGRESS CARD */}
-          <motion.div variants={itemVariants}>
-            <div className="glass-card p-5 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
-              <div className="flex items-center gap-2 mb-4 select-none">
-                <Package size={16} className="text-cyan-500" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Packing Progress</span>
-              </div>
-              
-              <div className="flex items-baseline gap-1.5 mb-2.5">
-                <span className="text-3xl font-black text-slate-800 dark:text-white">
-                  {stats?.packing?.completed ?? 0}
-                </span>
-                <span className="text-xs font-bold text-slate-400 dark:text-slate-500">/{stats?.packing?.total ?? 0} items packed</span>
-              </div>
-              
-              <div className="h-2 w-full bg-slate-500/15 rounded-full overflow-hidden mb-4 select-none">
-                <div className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full" style={{ width: `${stats?.packing?.progress ?? 0}%` }} />
-              </div>
-
-              <Link href="/packing" className="flex items-center justify-between text-xs text-blue-400 hover:text-blue-300 font-bold hover:underline select-none">
-                <span>View checklist details</span>
-                <ChevronRight size={14} />
-              </Link>
-            </div>
-          </motion.div>
-
-          {/* BUDGET Spending SUMMARY CARD */}
-          <motion.div variants={itemVariants}>
-            <div className="glass-card p-5 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
-              <div className="flex items-center justify-between mb-4 select-none">
-                <div className="flex items-center gap-2">
-                  <Wallet size={16} className="text-cyan-500" />
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Budget & Expenses</span>
-                </div>
-                <Link href="/expenses" className="text-xs text-blue-400 hover:text-blue-300 font-bold hover:underline">
-                  View all
-                </Link>
-              </div>
-
-              <div className="mb-4">
-                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block select-none">Total Spent</span>
-                <span className="text-3xl font-black text-slate-800 dark:text-white mt-1 block truncate">
-                  {stats ? formatCurrency(convert(stats.totalExpenses), currency) : formatCurrency(0, currency)}
-                </span>
-              </div>
-
-              <div className="space-y-2.5 mt-4 pt-4 border-t border-slate-500/10">
-                <span className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-2 select-none">Recent Group Expenses</span>
-                {recentExpenses.length === 0 ? (
-                  <p className="text-[10px] text-slate-400 py-3 text-center">No expenses logged yet</p>
-                ) : (
-                  recentExpenses.slice(0, 3).map(expense => (
-                    <div key={expense.id} className="flex justify-between items-center bg-black/5 dark:bg-white/5 p-3 rounded-2xl text-xs font-semibold">
-                      <div className="min-w-0 pr-2">
-                        <p className="font-bold text-slate-800 dark:text-slate-200 truncate">{expense.paid_by_profile?.full_name?.split(' ')[0] ?? 'Someone'}</p>
-                        <p className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5 truncate flex items-center gap-1 font-semibold">
-                          <span>{expense.title}</span>
-                          <span>•</span>
-                          <span className="capitalize">{expense.category}</span>
-                        </p>
-                      </div>
-                      <span className="font-mono text-slate-900 dark:text-slate-200 shrink-0 font-bold">
-                        {formatCurrency(convert(expense.amount_ntd), currency)}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </motion.div>
-
-          {/* PLACES & ITINERARY SUMMARY CARD */}
-          <motion.div variants={itemVariants}>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="glass-card p-4 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Places Pin</span>
-                <span className="text-2xl font-black text-slate-800 dark:text-white mt-1.5 block">
-                  {stats?.placesCount ?? 0}
-                </span>
-                <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 block font-semibold leading-relaxed">Taiwan landmarks</span>
-              </div>
-              <div className="glass-card p-4 border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Stops Scheduled</span>
-                <span className="text-2xl font-black text-slate-800 dark:text-white mt-1.5 block">
-                  {stats?.activitiesCount ?? 0}
-                </span>
-                <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-1 block font-semibold leading-relaxed">Itinerary stops</span>
-              </div>
             </div>
           </motion.div>
 

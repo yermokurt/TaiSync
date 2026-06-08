@@ -5,7 +5,7 @@
 // ============================================================
 // DATABASE ENUMS
 // ============================================================
-export type MemberRole = 'owner' | 'member'
+export type MemberRole = 'owner' | 'admin' | 'member'
 export type PlaceCategory =
   | 'food'
   | 'attraction'
@@ -48,6 +48,8 @@ export type NotificationType =
 // DATABASE TABLES
 // ============================================================
 
+export type ProfileStatus = 'pending' | 'active' | 'deactivated'
+
 export interface Profile {
   id: string
   email: string
@@ -55,8 +57,27 @@ export interface Profile {
   avatar_url: string | null
   last_active_at: string
   is_online: boolean
+  status: ProfileStatus
+  approved_at: string | null
+  approved_by: string | null
+  last_login_at: string | null
   created_at: string
   updated_at: string
+}
+
+export interface UserManagementAudit {
+  id: string
+  target_user_id: string
+  performed_by: string
+  action: 'approve_user' | 'activate_user' | 'deactivate_user' | 'promote_admin' | 'demote_admin'
+  previous_status: ProfileStatus | null
+  new_status: ProfileStatus | null
+  previous_role: MemberRole | null
+  new_role: MemberRole | null
+  reason: string | null
+  created_at: string
+  target_profile?: Profile
+  performer_profile?: Profile
 }
 
 export interface Trip {
@@ -347,6 +368,8 @@ export interface ActivityFormData {
 export interface ExpenseFormData {
   title: string
   amount_ntd: number
+  amount_php?: number
+  exchange_rate?: number
   category: ExpenseCategory
   split_type: SplitType
   paid_by: string
@@ -355,6 +378,7 @@ export interface ExpenseFormData {
   participants: {
     user_id: string
     amount_ntd: number
+    amount_php?: number
   }[]
 }
 

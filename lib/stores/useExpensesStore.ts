@@ -48,8 +48,9 @@ export const useExpensesStore = create<ExpensesState>((set, get) => ({
 
       supabase
         .from('trip_members')
-        .select('user_id, profile:profiles(*)')
-        .eq('trip_id', tripId),
+        .select('user_id, profile:profiles!user_id!inner(*)')
+        .eq('trip_id', tripId)
+        .eq('profile.status', 'active'),
     ])
 
     if (expensesResult.error) {
@@ -78,13 +79,15 @@ export const useExpensesStore = create<ExpensesState>((set, get) => ({
   addExpense: async (tripId, userId, data) => {
     const supabase = createClient()
 
-    // Insert only NTD values to the database. Nullable PHP values are ignored.
+    // Insert NTD and PHP values to the database.
     const { data: expense, error } = await supabase
       .from('expenses')
       .insert({
         trip_id: tripId,
         title: data.title,
         amount_ntd: data.amount_ntd,
+        amount_php: data.amount_php,
+        exchange_rate: data.exchange_rate,
         category: data.category,
         split_type: data.split_type,
         paid_by: data.paid_by,
@@ -97,13 +100,14 @@ export const useExpensesStore = create<ExpensesState>((set, get) => ({
 
     if (error || !expense) return
 
-    // Insert participants raw NTD shares only
+    // Insert participants shares (NTD and PHP)
     if (data.participants.length > 0) {
       await supabase.from('expense_participants').insert(
         data.participants.map((p) => ({
           expense_id: expense.id,
           user_id: p.user_id,
           amount_ntd: p.amount_ntd,
+          amount_php: p.amount_php,
         }))
       )
     }
@@ -114,10 +118,12 @@ export const useExpensesStore = create<ExpensesState>((set, get) => ({
   updateExpense: async (id, data) => {
     const supabase = createClient()
     
-    // Maintain strict NTD bounds on updates
+    // Maintain strict bounds on updates
     await supabase.from('expenses').update({
       title: data.title,
       amount_ntd: data.amount_ntd,
+      amount_php: data.amount_php,
+      exchange_rate: data.exchange_rate,
       category: data.category,
       split_type: data.split_type,
       paid_by: data.paid_by,

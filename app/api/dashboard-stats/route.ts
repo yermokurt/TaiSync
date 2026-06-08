@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
       // 5. Travel info (flights & hotels)
       supabase.from('travel_information').select('*').eq('trip_id', tripId),
       // 6. Squad members
-      supabase.from('trip_members').select('*, profile:profiles(*)').eq('trip_id', tripId),
+      supabase.from('trip_members').select('*, profile:profiles!user_id(*)').eq('trip_id', tripId),
     ])
 
     // Calculate aggregated values

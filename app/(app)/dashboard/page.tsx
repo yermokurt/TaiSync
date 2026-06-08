@@ -11,7 +11,7 @@ export default async function DashboardPage() {
 
   const [profileResult, memberResult, tripResult, activitiesResult, expensesResult, notificationsResult, feedResult] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', user.id).single(),
-    supabase.from('trip_members').select('*, profile:profiles(*)').single(),
+    supabase.from('trip_members').select('*, profile:profiles!user_id(*)').single(),
     supabase.from('trip').select('*').single(),
     // Today's day activities
     supabase.from('itinerary_activities').select('*, place:places(*), day:itinerary_days!inner(*)').order('sort_order').limit(5),
@@ -20,7 +20,7 @@ export default async function DashboardPage() {
     supabase.from('notifications').select('*, created_by_profile:profiles!notifications_created_by_fkey(*)').order('created_at', { ascending: false }).limit(10),
   ])
 
-  const allMembers = await supabase.from('trip_members').select('*, profile:profiles(*)').eq('trip_id', memberResult.data?.trip_id ?? '')
+  const allMembers = await supabase.from('trip_members').select('*, profile:profiles!user_id(*)').eq('trip_id', memberResult.data?.trip_id ?? '')
 
   return (
     <DashboardClient

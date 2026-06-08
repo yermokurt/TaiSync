@@ -133,7 +133,7 @@ export default function AppShell({ children, tripId, userRole }: AppShellProps) 
   return (
     <div className="min-h-dvh bg-[var(--bg-base)] text-[var(--text-primary)] flex w-full">
       {/* Desktop Left Sidebar Navigation */}
-      <aside className="hidden lg:flex w-72 flex-col border-r border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md p-6 sticky top-0 h-screen shrink-0 z-20">
+      <aside className="hidden lg:flex w-72 flex-col border-r border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md p-6 fixed top-0 left-0 h-screen shrink-0 z-20">
         {/* Brand Logo & Name */}
         <div className="flex items-center gap-3.5 mb-8 select-none">
           <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-md ring-2 ring-primary/25 shrink-0">
@@ -182,6 +182,9 @@ export default function AppShell({ children, tripId, userRole }: AppShellProps) 
           })}
         </nav>
       </aside>
+
+      {/* Spacer for Fixed Sidebar */}
+      <div className="hidden lg:block w-72 shrink-0" />
 
       {/* Main Content Pane */}
       <div className="flex-1 flex flex-col min-w-0 relative">
