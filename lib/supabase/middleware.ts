@@ -54,37 +54,47 @@ export async function updateSession(request: NextRequest) {
     let status = user.user_metadata?.status
     let role = user.user_metadata?.role
 
-    // Fallback: If JWT claims are missing, query DB and synchronize to auth metadata
-    if (!status || !role) {
+    // Always re-query DB when status is pending (so approval takes effect immediately
+    // without requiring a sign-out) or when JWT claims are completely missing.
+    if (!status || !role || status === 'pending') {
       const [profileResult, memberResult] = await Promise.all([
         supabase.from('profiles').select('status').eq('id', user.id).single(),
         supabase.from('trip_members').select('role').eq('user_id', user.id).single(),
       ])
 
-      status = profileResult.data?.status || 'pending'
-      role = memberResult.data?.role || 'member'
+      const freshStatus = profileResult.data?.status || 'pending'
+      const freshRole = memberResult.data?.role || 'member'
 
-      // Write metadata back using service role client to enable JWT-driven checks on next loads
-      const adminClient = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
-        {
-          cookies: {
-            getAll() {
-              return request.cookies.getAll()
-            },
-            setAll(cookiesToSet) {
-              cookiesToSet.forEach(({ name, value }) =>
-                request.cookies.set(name, value)
-              )
-            },
-          },
-        }
-      )
+      // Only update JWT metadata when something actually changed, to avoid write storms
+      if (freshStatus !== status || freshRole !== role) {
+        status = freshStatus
+        role = freshRole
 
-      await adminClient.auth.admin.updateUserById(user.id, {
-        user_metadata: { status, role },
-      })
+        // Write metadata back using service role client to enable JWT-driven checks on next loads
+        const adminClient = createServerClient(
+          process.env.NEXT_PUBLIC_SUPABASE_URL!,
+          process.env.SUPABASE_SERVICE_ROLE_KEY!,
+          {
+            cookies: {
+              getAll() {
+                return request.cookies.getAll()
+              },
+              setAll(cookiesToSet) {
+                cookiesToSet.forEach(({ name, value }) =>
+                  request.cookies.set(name, value)
+                )
+              },
+            },
+          }
+        )
+
+        await adminClient.auth.admin.updateUserById(user.id, {
+          user_metadata: { status: freshStatus, role: freshRole },
+        })
+      } else {
+        status = freshStatus
+        role = freshRole
+      }
     }
 
     // Asynchronously update last_login_at on successful validation (throttled to once per hour)

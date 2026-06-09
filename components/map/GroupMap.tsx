@@ -427,23 +427,29 @@ export default function GroupMap({
         zoomControl: true,
       })
 
-      // Select initial tile server depending on mapLanguage
-      const initialUrl = mapLanguage === 'zh'
-        ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
-      
-      const initialAttrib = mapLanguage === 'zh'
-        ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        : 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012';
-
-      const initialMaxZoom = mapLanguage === 'zh' ? 20 : 19;
-      const initialSubdomains = mapLanguage === 'zh' ? 'abcd' : 'abc';
-
-      tileLayerRef.current = L.tileLayer(initialUrl, {
-        attribution: initialAttrib,
-        maxZoom: initialMaxZoom,
-        subdomains: initialSubdomains,
-      }).addTo(map)
+      // ── Tile layer: EN = ESRI Gray Canvas (English only for main cities/districts),
+      //               ZH = Carto Voyager (Chinese + pinyin labels)
+      if (mapLanguage === 'zh') {
+        const ZH_URL  = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
+        const ZH_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        tileLayerRef.current = L.tileLayer(ZH_URL, {
+          attribution: ZH_ATTR,
+          maxZoom:     20,
+          subdomains:  'abcd',
+        }).addTo(map)
+      } else {
+        const baseName = isDark ? 'World_Dark_Gray_Base' : 'World_Light_Gray_Base'
+        const refName  = isDark ? 'World_Dark_Gray_Reference' : 'World_Light_Gray_Reference'
+        const baseLayer = L.tileLayer(
+          `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${baseName}/MapServer/tile/{z}/{y}/{x}`,
+          { maxZoom: 19, maxNativeZoom: 16, attribution: 'Tiles &copy; Esri' }
+        )
+        const refLayer = L.tileLayer(
+          `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${refName}/MapServer/tile/{z}/{y}/{x}`,
+          { maxZoom: 19, maxNativeZoom: 16, attribution: 'Tiles &copy; Esri' }
+        )
+        tileLayerRef.current = L.layerGroup([baseLayer, refLayer]).addTo(map)
+      }
 
       // Map click listener — registered once
       map.on('click', (e: any) => onMapClickRef.current(e.latlng.lat, e.latlng.lng))
@@ -574,25 +580,31 @@ export default function GroupMap({
 
     import('leaflet').then((LModule) => {
       const L = LModule.default
+      if (!mapInstanceRef.current) return
 
-      const url = mapLanguage === 'zh'
-        ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
-      
-      const attrib = mapLanguage === 'zh'
-        ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        : 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS, Intermap, iPC, NRCAN, Esri Japan, METI, Esri China (Hong Kong), Esri (Thailand), TomTom, 2012';
-
-      const maxZoom = mapLanguage === 'zh' ? 20 : 19;
-      const subdomains = mapLanguage === 'zh' ? 'abcd' : 'abc';
-
-      tileLayerRef.current = L.tileLayer(url, {
-        attribution: attrib,
-        maxZoom: maxZoom,
-        subdomains: subdomains,
-      }).addTo(mapInstanceRef.current!)
+      if (mapLanguage === 'zh') {
+        const ZH_URL  = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
+        const ZH_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        tileLayerRef.current = L.tileLayer(ZH_URL, {
+          attribution: ZH_ATTR,
+          maxZoom:     20,
+          subdomains:  'abcd',
+        }).addTo(mapInstanceRef.current!)
+      } else {
+        const baseName = isDark ? 'World_Dark_Gray_Base' : 'World_Light_Gray_Base'
+        const refName  = isDark ? 'World_Dark_Gray_Reference' : 'World_Light_Gray_Reference'
+        const baseLayer = L.tileLayer(
+          `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${baseName}/MapServer/tile/{z}/{y}/{x}`,
+          { maxZoom: 19, maxNativeZoom: 16, attribution: 'Tiles &copy; Esri' }
+        )
+        const refLayer = L.tileLayer(
+          `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${refName}/MapServer/tile/{z}/{y}/{x}`,
+          { maxZoom: 19, maxNativeZoom: 16, attribution: 'Tiles &copy; Esri' }
+        )
+        tileLayerRef.current = L.layerGroup([baseLayer, refLayer]).addTo(mapInstanceRef.current!)
+      }
     })
-  }, [mapLanguage])
+  }, [mapLanguage, isDark])
 
   // ── Member location markers (incremental) ────────────────────────────────
   useEffect(() => {

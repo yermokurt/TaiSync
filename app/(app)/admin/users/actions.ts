@@ -46,7 +46,9 @@ async function verifyManagementAccess() {
 
 /**
  * Updates a user's profile status and writes an audit log.
- * Admins and Owners can update status. Admins cannot modify owners.
+ * Delegates to the update_profile_status SECURITY DEFINER RPC so that all
+ * business-rule checks (owner protection, admin restrictions, audit trail)
+ * run atomically inside the database and realtime events fire correctly.
  */
 export async function updateUserStatusAction(
   targetUserId: string,
@@ -55,81 +57,40 @@ export async function updateUserStatusAction(
 ) {
   try {
     const authResult = await verifyManagementAccess()
-    if (!authResult.authorized || !authResult.executorId || !authResult.executorRole) {
+    if (!authResult.authorized || !authResult.executorId) {
       return { success: false, error: authResult.error || 'Unauthorized.' }
     }
 
-    const { executorId, executorRole } = authResult
+    const { executorId } = authResult
 
+    // Use the regular supabase client (not service role) so realtime events fire
+    // under the proper user context. The RPC is SECURITY DEFINER so it can UPDATE
+    // the profiles row bypassing RLS.
     const supabase = await createClient()
-    const adminClient = await createServiceClient()
 
-    // 1. Get target profile and trip member details
-    const [targetProfileResult, targetMemberResult] = await Promise.all([
-      supabase.from('profiles').select('status, email').eq('id', targetUserId).single(),
-      supabase.from('trip_members').select('role').eq('user_id', targetUserId).single(),
-    ])
-
-    if (targetProfileResult.error || !targetProfileResult.data) {
-      return { success: false, error: 'Target user not found.' }
-    }
-
-    const previousStatus = targetProfileResult.data.status as ProfileStatus
-    const targetRole = targetMemberResult.data?.role as MemberRole | undefined
-
-    // 2. Owner self-protection
-    if (targetUserId === executorId && executorRole === 'owner') {
-      return { success: false, error: 'Owners cannot change their own status.' }
-    }
-
-    // 3. Admin restrictions: Admins cannot deactivate or modify owners
-    if (executorRole === 'admin' && targetRole === 'owner') {
-      return { success: false, error: 'Admins cannot modify the Owner account.' }
-    }
-
-    // 4. Update status and log audit using service client
-    const updateData: any = { status: newStatus }
-    
-    // Set approval metadata if status transitions to active
-    if (newStatus === 'active' && previousStatus === 'pending') {
-      updateData.approved_at = new Date().toISOString()
-      updateData.approved_by = executorId
-    }
-
-    const { error: updateError } = await adminClient
-      .from('profiles')
-      .update(updateData)
-      .eq('id', targetUserId)
-
-    if (updateError) {
-      return { success: false, error: updateError.message }
-    }
-
-    // Explicitly update status in auth.users user_metadata to prevent JWT lag
-    await adminClient.auth.admin.updateUserById(targetUserId, {
-      user_metadata: { status: newStatus }
-    })
-
-    // Determine audit action name
-    let actionName = 'deactivate_user'
-    if (newStatus === 'active') {
-      actionName = previousStatus === 'pending' ? 'approve_user' : 'activate_user'
-    }
-
-    // Write audit log using SECURITY DEFINER RPC helper (Phase 3.1.3 Hardening)
-    const { error: auditError } = await adminClient.rpc('log_user_management_action', {
+    const { data: rpcResult, error: rpcError } = await supabase.rpc('update_profile_status', {
       p_target_user_id: targetUserId,
-      p_action: actionName,
-      p_prev_status: previousStatus,
       p_new_status: newStatus,
-      p_prev_role: null,
-      p_new_role: null,
-      p_reason: reason || null,
+      p_executor_id: executorId,
+      p_reason: reason ?? null,
     })
 
-    if (auditError) {
-      console.error('Audit Log Error:', auditError.message)
+    if (rpcError) {
+      return { success: false, error: rpcError.message }
     }
+
+    // The RPC returns { success: boolean, error?: string }
+    const result = rpcResult as { success: boolean; error?: string }
+    if (!result?.success) {
+      return { success: false, error: result?.error ?? 'Failed to update status.' }
+    }
+
+    // Sync the new status to auth.users JWT metadata so the user's next page load
+    // picks up the change without requiring a sign-out/sign-in cycle.
+    const adminClient = await createServiceClient()
+    await adminClient.auth.admin.updateUserById(targetUserId, {
+      user_metadata: { status: newStatus },
+    })
 
     revalidatePath('/admin/users')
     revalidatePath('/settings')
@@ -219,6 +180,7 @@ export async function updateUserRoleAction(
     const actionName = newRole === 'admin' ? 'promote_admin' : 'demote_admin'
 
     // Write audit log using SECURITY DEFINER RPC helper (Phase 3.1.3 Hardening)
+    // Pass executor ID explicitly because the service-role client has no auth.uid() context.
     const { error: auditError } = await adminClient.rpc('log_user_management_action', {
       p_target_user_id: targetUserId,
       p_action: actionName,
@@ -227,6 +189,7 @@ export async function updateUserRoleAction(
       p_prev_role: previousRole,
       p_new_role: newRole,
       p_reason: reason || null,
+      p_executor_id: executorId,
     })
 
     if (auditError) {

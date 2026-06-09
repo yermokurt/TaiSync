@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Plus, X, Wallet, Loader2, Trash2, TrendingUp, TrendingDown, Minus, ArrowRight, RefreshCw, BarChart3, PieChart as PieIcon, ListFilter, Users2, AlertCircle } from 'lucide-react'
+import { Plus, X, Wallet, Loader2, Trash2, TrendingUp, TrendingDown, Minus, ArrowRight, RefreshCw, BarChart3, PieChart as PieIcon, ListFilter, Users2, AlertCircle, ChevronDown, Check } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -71,6 +71,8 @@ export default function ExpensesPage() {
   const [deletingExpense, setDeletingExpense] = useState<string | null>(null)
   const [splitError, setSplitError] = useState<string | null>(null)
   const [filterCategory, setFilterCategory] = useState<ExpenseCategory | 'all'>('all')
+  const [showFilterDropdown, setShowFilterDropdown] = useState(false)
+  const filterDropdownRef = useRef<HTMLDivElement>(null)
   const [mounted, setMounted] = useState(false)
   const { resolvedTheme } = useTheme()
 
@@ -91,6 +93,17 @@ export default function ExpensesPage() {
   useEffect(() => {
     setSplitError(null)
   }, [watchedAmountNtd, watchedSplitType, watchedParticipants])
+
+  // Close filter dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target as Node)) {
+        setShowFilterDropdown(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   // Clear or reset form when modal is opened for a new item
   useEffect(() => {
@@ -405,37 +418,79 @@ export default function ExpensesPage() {
             {/* EXPENSES TAB CONTENT */}
             {activeTab === 'expenses' && (
               <>
-                {/* Category Filters (Clean wrap) */}
-                <div className="flex flex-wrap gap-2 pb-2 select-none w-full">
+                {/* Category Filter — compact button + dropdown */}
+                <div className="relative mb-1" ref={filterDropdownRef}>
                   <button
-                    onClick={() => setFilterCategory('all')}
+                    onClick={() => setShowFilterDropdown(prev => !prev)}
                     className={cn(
-                      'flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all border',
-                      filterCategory === 'all'
+                      'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all border select-none',
+                      filterCategory !== 'all'
                         ? 'bg-blue-500 border-blue-500/50 text-white shadow-md shadow-blue-500/25'
                         : 'border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
-                    All
-                    <span className={cn('ml-1 text-[9px] px-1.5 py-0.5 rounded-full font-black', filterCategory === 'all' ? 'bg-white/20' : 'bg-black/5 dark:bg-white/10')}>
-                      {expenses.length}
+                    <ListFilter size={12} />
+                    <span>
+                      {filterCategory === 'all'
+                        ? 'Filter'
+                        : CATEGORIES.find(c => c.value === filterCategory)?.label ?? 'Filter'}
                     </span>
+                    {filterCategory !== 'all' && (
+                      <span className="text-[9px] bg-white/20 px-1.5 py-0.5 rounded-full font-black">
+                        {expenses.filter(e => e.category === filterCategory).length}
+                      </span>
+                    )}
+                    <ChevronDown size={10} className={cn('transition-transform', showFilterDropdown && 'rotate-180')} />
                   </button>
-                  {CATEGORIES.map(cat => (
-                    <button
-                      key={cat.value}
-                      onClick={() => setFilterCategory(cat.value)}
-                      className={cn(
-                        'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all border',
-                        filterCategory === cat.value
-                          ? 'bg-blue-500 border-blue-500/50 text-white shadow-md shadow-blue-500/25'
-                          : 'border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      )}
-                    >
-                      <span>{cat.emoji}</span>
-                      <span>{cat.label}</span>
-                    </button>
-                  ))}
+
+                  <AnimatePresence>
+                    {showFilterDropdown && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.95, y: -4 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="absolute left-0 top-full mt-2 z-30 w-48 glass-card border border-[var(--glass-border)] bg-[var(--bg-base)] shadow-xl rounded-2xl overflow-hidden p-1"
+                      >
+                        {/* All option */}
+                        <button
+                          onClick={() => { setFilterCategory('all'); setShowFilterDropdown(false) }}
+                          className={cn(
+                            'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all',
+                            filterCategory === 'all'
+                              ? 'bg-blue-500/10 text-blue-400'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10'
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span>🗂️</span>
+                            <span>All categories</span>
+                          </div>
+                          {filterCategory === 'all' && <Check size={12} className="text-blue-400 shrink-0" />}
+                        </button>
+
+                        {/* Category options */}
+                        {CATEGORIES.map(cat => (
+                          <button
+                            key={cat.value}
+                            onClick={() => { setFilterCategory(cat.value); setShowFilterDropdown(false) }}
+                            className={cn(
+                              'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all',
+                              filterCategory === cat.value
+                                ? 'bg-blue-500/10 text-blue-400'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10'
+                            )}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span>{cat.emoji}</span>
+                              <span>{cat.label}</span>
+                            </div>
+                            {filterCategory === cat.value && <Check size={12} className="text-blue-400 shrink-0" />}
+                          </button>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Expenses List */}

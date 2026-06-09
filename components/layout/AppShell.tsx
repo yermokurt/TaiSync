@@ -26,6 +26,7 @@ import { createClient } from '@/lib/supabase/client'
 import type { MemberRole } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/lib/stores/useUIStore'
+import { useOnlinePresence } from '@/lib/hooks/useOnlinePresence'
 
 const desktopNavItems = [
   { href: '/dashboard', label: 'Home', icon: LayoutDashboard, description: 'Overview' },
@@ -60,6 +61,9 @@ export default function AppShell({ children, tripId, userRole }: AppShellProps) 
   const pathname = usePathname()
   const supabase = createClient()
   const uiStore = useUIStore()
+
+  // Automatically set is_online = true for the current user across all pages
+  useOnlinePresence()
 
   const fabPaths = ['/places', '/expenses', '/itinerary', '/notes', '/map']
   const showFab = fabPaths.some(p => pathname === p || pathname.startsWith(p + '/'))

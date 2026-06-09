@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useMotionValue, animate } from 'framer-motion'
 import {
   MapPin, Plus, X, Share2, XCircle, Loader2, Users, Compass, Navigation,
   Calendar, Info, Train, ChevronDown, ChevronUp, Search, Filter,
@@ -15,6 +15,7 @@ import { useUIStore } from '@/lib/stores/useUIStore'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import Avatar from '@/components/shared/Avatar'
+import BottomSheetModal from '@/components/shared/BottomSheetModal'
 import type { Profile, TripMember } from '@/lib/types'
 import { taiwanPlaces, type TaiwanPlace } from '@/lib/taiwanPlaces'
 import { getCategoryIcon, getCategoryLabel, getPriorityLabel, getAddressString } from '@/lib/taiwanPlacesUtils'
@@ -100,6 +101,85 @@ export default function MapPage() {
   // ── Sidebar scroll refs for map→sidebar sync ──────────────────────────────
   const sidebarScrollRef      = useRef<HTMLDivElement>(null)
   const mobileSheetScrollRef  = useRef<HTMLDivElement>(null)
+
+  // ── Map directory sheet drag refs ─────────────────────────────────────────
+  const sheetDragStartY          = useRef(0)
+  const sheetDragStartSnap       = useRef<SheetHeightState>('half')
+  const sheetDragStartTranslateY = useRef(0)
+  const sheetDragMoved           = useRef(false)
+  const sheetIsDragging          = useRef(false)
+  const sheetEl                  = useRef<HTMLDivElement>(null)
+  const sheetY                   = useMotionValue(0)
+
+  const onSheetPointerDown = useCallback((e: React.PointerEvent) => {
+    sheetIsDragging.current          = true
+    sheetDragMoved.current           = false
+    sheetDragStartY.current          = e.clientY
+    sheetDragStartSnap.current       = sheetState
+    sheetDragStartTranslateY.current = sheetY.get()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    e.preventDefault()
+  }, [sheetState, sheetY])
+
+  const onSheetPointerMove = useCallback((e: React.PointerEvent) => {
+    if (!sheetIsDragging.current) return
+    const delta = e.clientY - sheetDragStartY.current
+    if (Math.abs(delta) > 4) {
+      sheetDragMoved.current = true
+    }
+    const newY = Math.max(70, Math.min(window.innerHeight - 76, sheetDragStartTranslateY.current + delta))
+    sheetY.set(newY)
+  }, [sheetY])
+
+  const onSheetPointerUp = useCallback((e: React.PointerEvent) => {
+    if (!sheetIsDragging.current) return
+    sheetIsDragging.current = false
+
+    const finalY  = sheetY.get()
+    const viewH   = window.innerHeight
+
+    let nextState: SheetHeightState
+    if (finalY < viewH * 0.35)      nextState = 'expanded'
+    else if (finalY < viewH * 0.72) nextState = 'half'
+    else                             nextState = 'collapsed'
+
+    if (nextState === sheetState) {
+      // Snap back to current state
+      const targetY = nextState === 'collapsed' ? viewH - 76 : nextState === 'half' ? viewH - 320 : 70
+      animate(sheetY, targetY, { type: 'spring', stiffness: 300, damping: 30 })
+    } else {
+      setSheetState(nextState)
+    }
+  }, [sheetState, sheetY])
+
+  // Set initial position on mount
+  useEffect(() => {
+    sheetY.set(window.innerHeight - 320)
+  }, [sheetY])
+
+  // Synchronize sheetState to sheetY animation
+  useEffect(() => {
+    if (sheetIsDragging.current) return
+    const viewH = window.innerHeight
+    let targetY = viewH - 320
+    if (sheetState === 'collapsed') {
+      targetY = viewH - 76
+    } else if (sheetState === 'half') {
+      targetY = viewH - 320
+    } else if (sheetState === 'expanded') {
+      targetY = 70
+    }
+    animate(sheetY, targetY, { type: 'spring', stiffness: 300, damping: 30 })
+  }, [sheetState, sheetY])
+
+  // Lock body scroll when the mobile bottom sheet is fully expanded
+  useEffect(() => {
+    if (sheetState === 'expanded') {
+      const prev = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => { document.body.style.overflow = prev }
+    }
+  }, [sheetState])
 
   // ── Default meetup pin coordinates if opened without map click ────────────
   useEffect(() => {
@@ -240,13 +320,8 @@ export default function MapPage() {
   }, [days, selectedRouteDay])
 
   // ── Sheet helpers ─────────────────────────────────────────────────────────
-  const sheetVariants = {
-    collapsed: { y: 'calc(100% - 76px)' },
-    half:      { y: 'calc(100% - 320px)' },
-    expanded:  { y: '70px' },
-  }
-
   const cycleSheetState = () => {
+    if (sheetDragMoved.current) return
     if (sheetState === 'collapsed') setSheetState('half')
     else if (sheetState === 'half') setSheetState('expanded')
     else setSheetState('collapsed')
@@ -288,11 +363,14 @@ export default function MapPage() {
           </p>
           {members.map((m, i) => {
             const loc = memberLocations.find(l => l.user_id === m.user_id)
-            const isOnline = !!loc
+            const isSharing = !!loc
+            const isCurrentUser = m.user_id === userId
+            // Show as online if they have is_online flag set OR they're the current user
+            const isOnline = isCurrentUser || (m.profile as any)?.is_online || isSharing
             return (
               <button
                 key={m.user_id}
-                disabled={!isOnline}
+                disabled={!isSharing}
                 onClick={() => {
                   if (loc) {
                     setMapCenter([loc.latitude, loc.longitude])
@@ -303,8 +381,10 @@ export default function MapPage() {
                 }}
                 className={cn(
                   "w-full flex items-center gap-3 p-2.5 rounded-2xl border text-left transition-all duration-200 select-none",
-                  isOnline 
+                  isSharing
                     ? "glass-card bg-slate-500/5 hover:bg-slate-500/10 border-transparent hover:border-blue-500/20 active:scale-[0.99] cursor-pointer"
+                    : isOnline
+                    ? "glass-card bg-emerald-500/5 border-transparent opacity-90"
                     : "bg-slate-500/5 border-transparent opacity-60 cursor-not-allowed"
                 )}
               >
@@ -313,14 +393,19 @@ export default function MapPage() {
                   <div className="flex items-center gap-1.5">
                     <p className="text-xs font-bold text-slate-800 dark:text-white truncate">{m.profile?.full_name ?? 'Member'}</p>
                     {m.role === 'owner' && <span className="text-[8px] bg-amber-500/10 text-amber-500 px-1.5 py-0.5 rounded-full font-bold">Owner</span>}
+                    {isCurrentUser && <span className="text-[8px] bg-blue-500/10 text-blue-400 px-1.5 py-0.5 rounded-full font-bold">You</span>}
                   </div>
                   <p className="text-[10px] text-slate-400 truncate">{m.profile?.email}</p>
                 </div>
                 <span className={cn(
                   'text-[9px] px-2 py-0.5 rounded-full font-semibold shrink-0',
-                  isOnline ? 'bg-emerald-500/10 text-emerald-500' : 'bg-slate-500/10 text-slate-400'
+                  isSharing
+                    ? 'bg-blue-500/10 text-blue-400'
+                    : isOnline
+                    ? 'bg-emerald-500/10 text-emerald-500'
+                    : 'bg-slate-500/10 text-slate-400'
                 )}>
-                  {isOnline ? 'Sharing' : 'Offline'}
+                  {isSharing ? 'Sharing' : isOnline ? 'Online' : 'Offline'}
                 </span>
               </button>
             )
@@ -641,8 +726,8 @@ export default function MapPage() {
       {/* ── MAP WORKSPACE ─────────────────────────────────────────────────── */}
       <div className="flex-1 h-full relative z-0">
 
-        {/* Mobile floating controls (top-right) */}
-        <div className="absolute top-4 right-4 z-10 flex flex-col gap-2 lg:hidden">
+        {/* Mobile floating controls — FIXED to viewport so z-0 map container doesn't clip them */}
+        <div className="fixed top-[calc(env(safe-area-inset-top,0px)+56px+16px)] right-4 z-[800] flex flex-col gap-2 lg:hidden">
           <button
             onClick={handleToggleSharing}
             className={cn(
@@ -786,16 +871,21 @@ export default function MapPage() {
       {/* ── MOBILE BOTTOM SHEET ──────────────────────────────────────────── */}
       <AnimatePresence>
         <motion.div
-          initial="half"
-          animate={sheetState}
-          variants={sheetVariants}
-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+          ref={sheetEl}
           className="lg:hidden fixed inset-x-0 bottom-[calc(var(--nav-height,72px)+env(safe-area-inset-bottom))] z-40 bg-[var(--bg-base)] border-t border-white/10 shadow-[0_-10px_35px_rgba(0,0,0,0.15)] rounded-t-3xl overflow-hidden flex flex-col"
-          style={{ height: 'calc(100dvh - 120px)' }}
+          style={{ y: sheetY, height: 'calc(100dvh - 120px)' }}
         >
-          {/* Grab handle */}
-          <div onClick={cycleSheetState} className="w-full py-3 flex justify-center items-center cursor-pointer border-b border-transparent">
-            <div className="w-11 h-1 rounded-full bg-slate-500/30" />
+          {/* Draggable grab handle */}
+          <div
+            className="w-full py-3 flex justify-center items-center cursor-grab active:cursor-grabbing touch-none select-none border-b border-transparent"
+            style={{ touchAction: 'none' }}
+            onPointerDown={onSheetPointerDown}
+            onPointerMove={onSheetPointerMove}
+            onPointerUp={onSheetPointerUp}
+            onPointerCancel={onSheetPointerUp}
+            onClick={cycleSheetState}
+          >
+            <div className="w-11 h-1.5 rounded-full bg-slate-500/30" />
           </div>
 
           {/* Sheet header status bar */}
@@ -836,68 +926,46 @@ export default function MapPage() {
         </motion.div>
       </AnimatePresence>
 
-      {/* ── CREATE MEETUP MODAL ──────────────────────────────────────────── */}
-      <AnimatePresence>
-        {isCreateMeetupOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
-              onClick={closeCreateMeetup}
-            />
-            <motion.div
-              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 350, damping: 38 }}
-              className="bottom-sheet glass-panel"
-            >
-              <div className="bottom-sheet-handle" />
-              <div className="px-5 pb-8">
-                <div className="flex items-center justify-between mb-5">
-                  <h2 className="text-lg font-black text-slate-800 dark:text-white">Drop Meetup Pin</h2>
-                  <button
-                    onClick={closeCreateMeetup}
-                    className="w-9 h-9 rounded-full bg-slate-500/10 hover:bg-slate-500/20 flex items-center justify-center text-slate-400 transition-colors"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-                {pendingPin && (
-                  <p className="text-[10px] text-slate-400 mb-4 font-mono bg-slate-500/5 px-3 py-2 rounded-xl border border-slate-500/10">
-                    📍 {pendingPin.lat.toFixed(5)}, {pendingPin.lng.toFixed(5)}
-                  </p>
-                )}
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Title *</label>
-                    <input
-                      value={meetupTitle}
-                      onChange={e => setMeetupTitle(e.target.value)}
-                      placeholder="e.g. Meet at Taipei 101 entrance"
-                      className="input-base"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Notes</label>
-                    <input
-                      value={meetupDesc}
-                      onChange={e => setMeetupDesc(e.target.value)}
-                      placeholder="Optional details…"
-                      className="input-base"
-                    />
-                  </div>
-                  <button
-                    onClick={handleAddMeetup}
-                    disabled={!meetupTitle}
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white font-bold text-sm shadow-lg shadow-blue-500/20 hover:shadow-blue-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    Drop Pin
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </>
+      {/* ── CREATE MEETUP MODAL — draggable bottom sheet on mobile, dialog on desktop ── */}
+      <BottomSheetModal
+        isOpen={isCreateMeetupOpen}
+        onClose={closeCreateMeetup}
+        title="Drop Meetup Pin"
+        initialSnap="half"
+      >
+        {pendingPin && (
+          <p className="text-[10px] text-slate-400 mb-4 font-mono bg-slate-500/5 px-3 py-2 rounded-xl border border-slate-500/10">
+            📍 {pendingPin.lat.toFixed(5)}, {pendingPin.lng.toFixed(5)}
+          </p>
         )}
-      </AnimatePresence>
+        <div className="space-y-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Title *</label>
+            <input
+              value={meetupTitle}
+              onChange={e => setMeetupTitle(e.target.value)}
+              placeholder="e.g. Meet at Taipei 101 entrance"
+              className="input-base"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Notes</label>
+            <input
+              value={meetupDesc}
+              onChange={e => setMeetupDesc(e.target.value)}
+              placeholder="Optional details…"
+              className="input-base"
+            />
+          </div>
+          <button
+            onClick={handleAddMeetup}
+            disabled={!meetupTitle}
+            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white font-bold text-sm shadow-lg shadow-blue-500/20 hover:shadow-blue-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Drop Pin
+          </button>
+        </div>
+      </BottomSheetModal>
     </div>
   )
 }
