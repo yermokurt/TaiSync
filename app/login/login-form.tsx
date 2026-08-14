@@ -8,7 +8,6 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff, LogIn, UserPlus, AlertCircle, CheckCircle } from 'lucide-react'
 import { motion } from 'framer-motion'
-import { cn } from '@/lib/utils'
 
 const authSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -76,8 +75,8 @@ export default function LoginForm() {
         reset()
         setIsSignUp(false)
       } else {
-        // Automatically logged in
-        router.push('/dashboard')
+        // New public registrations are always pending manager approval.
+        router.push('/pending-approval')
         router.refresh()
       }
     } else {

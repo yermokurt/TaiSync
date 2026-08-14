@@ -1,48 +1,72 @@
 'use client'
 
-import { useEffect, useState, Suspense } from 'react'
+import { useCallback, useEffect, useMemo, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Clock, ShieldAlert, LogOut, Loader2 } from 'lucide-react'
+import { Clock, ShieldAlert, LogOut, Loader2, RefreshCw } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
 function PendingApprovalContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const statusParam = searchParams.get('status') || 'pending'
-  const isDeactivated = statusParam === 'deactivated'
   const [email, setEmail] = useState<string | null>(null)
   const [isSigningOut, setIsSigningOut] = useState(false)
-  const supabase = createClient()
+  const [isChecking, setIsChecking] = useState(false)
+  const [profileStatus, setProfileStatus] = useState<'pending' | 'active' | 'deactivated'>('pending')
+  const supabase = useMemo(() => createClient(), [])
+
+  const checkApprovalStatus = useCallback(async (userId: string) => {
+    setIsChecking(true)
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('status')
+      .eq('id', userId)
+      .single()
+    setIsChecking(false)
+
+    if (profile?.status === 'active') {
+      router.replace('/dashboard')
+      router.refresh()
+    } else if (profile?.status === 'deactivated') {
+      setProfileStatus('deactivated')
+    }
+  }, [router, supabase])
 
   useEffect(() => {
+    let active = true
+    let channel: ReturnType<typeof supabase.channel> | null = null
+
     const fetchUser = async () => {
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
+        if (!active) return
         setEmail(user.email ?? null)
-        
-        // Let's poll for status changes in the background (every 5 seconds)
-        const checkStatus = async () => {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('status')
-            .eq('id', user.id)
-            .single()
-            
-          if (profile && profile.status === 'active') {
-            router.push('/dashboard')
-            router.refresh()
-          }
-        }
-        
-        const interval = setInterval(checkStatus, 5000)
-        return () => clearInterval(interval)
+        await checkApprovalStatus(user.id)
+        if (!active) return
+
+        channel = supabase
+          .channel(`pending-approval-${user.id}`)
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${user.id}` }, (payload) => {
+            const status = (payload.new as { status?: 'pending' | 'active' | 'deactivated' }).status
+            if (status === 'active') {
+              router.replace('/dashboard')
+              router.refresh()
+            } else if (status === 'deactivated') {
+              setProfileStatus('deactivated')
+            }
+          })
+          .subscribe()
       } else {
         router.push('/login')
       }
     }
-    fetchUser()
-  }, [])
+    void fetchUser()
+    return () => {
+      active = false
+      if (channel) void supabase.removeChannel(channel)
+    }
+  }, [checkApprovalStatus, router, supabase])
 
   const handleSignOut = async () => {
     setIsSigningOut(true)
@@ -50,6 +74,8 @@ function PendingApprovalContent() {
     router.push('/login')
     router.refresh()
   }
+
+  const isDeactivated = statusParam === 'deactivated' || profileStatus === 'deactivated'
 
   return (
     <div className="min-h-dvh flex flex-col items-center justify-center relative overflow-hidden bg-gradient-to-br from-[#0a1628] via-[#0d1f3c] to-[#0a1628] px-6">
@@ -122,6 +148,14 @@ function PendingApprovalContent() {
             <div className="w-full h-px bg-white/5 my-6" />
 
             <div className="w-full flex gap-3">
+              {!isDeactivated && <button
+                onClick={() => { void supabase.auth.getUser().then(({ data }) => { if (data.user) void checkApprovalStatus(data.user.id) }) }}
+                disabled={isChecking}
+                className="flex-1 py-3 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200 font-bold text-xs border border-cyan-400/15 flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-50"
+              >
+                {isChecking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                Check approval status
+              </button>}
               <button
                 onClick={handleSignOut}
                 disabled={isSigningOut}

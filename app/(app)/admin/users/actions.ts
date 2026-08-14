@@ -4,6 +4,8 @@ import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import type { ProfileStatus, MemberRole } from '@/lib/types'
 
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Server error occurred'
+
 /**
  * Helper to retrieve executor details and verify active management access (owner/admin)
  */
@@ -57,11 +59,9 @@ export async function updateUserStatusAction(
 ) {
   try {
     const authResult = await verifyManagementAccess()
-    if (!authResult.authorized || !authResult.executorId) {
+    if (!authResult.authorized) {
       return { success: false, error: authResult.error || 'Unauthorized.' }
     }
-
-    const { executorId } = authResult
 
     // Use the regular supabase client (not service role) so realtime events fire
     // under the proper user context. The RPC is SECURITY DEFINER so it can UPDATE
@@ -71,7 +71,6 @@ export async function updateUserStatusAction(
     const { data: rpcResult, error: rpcError } = await supabase.rpc('update_profile_status', {
       p_target_user_id: targetUserId,
       p_new_status: newStatus,
-      p_executor_id: executorId,
       p_reason: reason ?? null,
     })
 
@@ -96,8 +95,8 @@ export async function updateUserStatusAction(
     revalidatePath('/settings')
 
     return { success: true }
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Server error occurred' }
+  } catch (err: unknown) {
+    return { success: false, error: errorMessage(err) }
   }
 }
 
@@ -147,13 +146,13 @@ export async function updateUserRoleAction(
     // 3. Update role (using transfer_ownership RPC for owner changes, direct updates for others)
     let updateError;
     if (newRole === 'owner') {
-      const { error } = await adminClient.rpc('transfer_ownership', {
+      const { error } = await supabase.rpc('transfer_ownership', {
         p_trip_id: targetMember.trip_id,
         p_new_owner_id: targetUserId
       })
       updateError = error
     } else {
-      const { error } = await adminClient
+      const { error } = await supabase
         .from('trip_members')
         .update({ role: newRole })
         .eq('user_id', targetUserId)
@@ -200,8 +199,8 @@ export async function updateUserRoleAction(
     revalidatePath('/settings')
 
     return { success: true }
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Server error occurred' }
+  } catch (err: unknown) {
+    return { success: false, error: errorMessage(err) }
   }
 }
 
@@ -227,6 +226,9 @@ export async function createMemberAction(
     if (executorRole !== 'owner' && (role === 'admin' || role === 'owner')) {
       return { success: false, error: 'Only the Owner can create admin accounts.' }
     }
+    if (role === 'owner') {
+      return { success: false, error: 'Create the member first, then use ownership transfer.' }
+    }
 
     const adminClient = await createServiceClient()
 
@@ -237,13 +239,38 @@ export async function createMemberAction(
       email_confirm: true,
       user_metadata: {
         full_name: fullName?.trim() || 'TaiSync Traveler',
-        status: status,
-        role: role
       }
     })
 
     if (authError || !authUser?.user) {
       return { success: false, error: authError?.message || 'Failed to create user in Auth system.' }
+    }
+
+    // The signup trigger deliberately ignores authorization metadata. Apply an
+    // admin-created user's requested status and role through manager-authenticated
+    // paths after the account exists.
+    const supabase = await createClient()
+    if (status !== 'pending') {
+      const { data: statusResult, error: statusError } = await supabase.rpc('update_profile_status', {
+        p_target_user_id: authUser.user.id,
+        p_new_status: status,
+        p_reason: 'Account created by a manager.',
+      })
+      if (statusError || !statusResult?.success) {
+        console.error('New member status update failed:', statusError?.message ?? statusResult?.error)
+        return { success: false, error: 'Account was created, but its approval status could not be set.' }
+      }
+    }
+
+    if (role !== 'member') {
+      const { error: roleError } = await supabase
+        .from('trip_members')
+        .update({ role })
+        .eq('user_id', authUser.user.id)
+      if (roleError) {
+        console.error('New member role update failed:', roleError.message)
+        return { success: false, error: 'Account was created, but its role could not be set.' }
+      }
     }
 
     // Write audit log
@@ -255,6 +282,7 @@ export async function createMemberAction(
       p_prev_role: null,
       p_new_role: role,
       p_reason: `User created directly by Administrator (Executor: ${executorId})`,
+      p_executor_id: executorId,
     })
 
     if (auditError) {
@@ -265,7 +293,7 @@ export async function createMemberAction(
     revalidatePath('/settings')
 
     return { success: true }
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Server error occurred' }
+  } catch (err: unknown) {
+    return { success: false, error: errorMessage(err) }
   }
 }

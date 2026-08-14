@@ -51,10 +51,9 @@ export default async function LoginPage() {
 
         {/* Footer */}
         <p className="text-center text-slate-500 text-[10px] font-bold uppercase tracking-wider mt-8">
-          Only invited members can access TaiSync
+          Create an account to request access to the trip
         </p>
       </div>
     </div>
   )
 }
-
