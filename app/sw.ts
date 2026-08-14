@@ -17,10 +17,6 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: false,
   runtimeCaching: [
-    {
-      matcher: /^https:\/\/fonts\.googleapis\.com\/.*$/i,
-      handler: new CacheFirst({ cacheName: 'google-fonts-cache', plugins: [new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 }), cacheable] }),
-    },
     // Structured, authenticated trip data is deliberately not cached here.
     // IndexedDB owns it, preventing a shared/stale HTTP cache from becoming a data store.
     {
@@ -32,10 +28,16 @@ const serwist = new Serwist({
       handler: new CacheFirst({ cacheName: 'image-cache', plugins: [new ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 }), cacheable] }),
     },
     {
-      matcher: /^https?.*/,
-      handler: new NetworkFirst({ cacheName: 'pages-cache', networkTimeoutSeconds: 5, plugins: [new ExpirationPlugin({ maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 }), cacheable] }),
+      // Cache only same-origin document navigations that the user has already
+      // visited. Supabase REST/Auth responses are intentionally excluded; trip
+      // records belong in IndexedDB, not a shared HTTP cache.
+      matcher: ({ request, url }) => request.mode === 'navigate' && url.origin === self.location.origin,
+      handler: new NetworkFirst({ cacheName: 'app-pages-cache', networkTimeoutSeconds: 4, plugins: [new ExpirationPlugin({ maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 7 }), cacheable] }),
     },
   ],
+  // `/offline` is explicitly injected into the precache manifest in
+  // next.config.ts. It is a public, local shell used only if a previously
+  // visited page cannot be served while offline.
   fallbacks: { entries: [{ url: '/offline', matcher({ request }) { return request.destination === 'document' } }] },
 })
 

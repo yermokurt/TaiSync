@@ -7,6 +7,8 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    // The generated worker must be served as JavaScript without an auth
+    // redirect. Static assets do not need Supabase session refreshes either.
+    '/((?!_next/static|_next/image|favicon.ico|sw.js|manifest.webmanifest|.*\\.(?:js|css|svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)',
   ],
 }

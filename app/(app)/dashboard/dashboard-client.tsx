@@ -27,9 +27,15 @@ import { createClient } from '@/lib/supabase/client'
 import { useCurrencyPreference } from '@/lib/hooks/useCurrencyPreference'
 import { useCurrencyConversion } from '@/lib/hooks/useCurrencyConversion'
 import { useTripPresence } from '@/lib/hooks/useTripPresence'
-import { useConnectivityStore } from '@/lib/offline/connectivity'
+import { canAttemptNetwork, useConnectivityStore } from '@/lib/offline/connectivity'
 import { readSnapshot, writeSnapshot } from '@/lib/offline/repository'
 import type { Profile, TripMember, Trip, ItineraryActivity, Expense } from '@/lib/types'
+
+type MemberWithProfile = TripMember & { profile: Profile }
+
+function uniqueMembers(members: MemberWithProfile[]) {
+  return Array.from(new globalThis.Map<string, MemberWithProfile>(members.filter((member) => Boolean(member.user_id)).map((member) => [member.user_id, member])).values())
+}
 
 interface Props {
   profile: Profile | null
@@ -37,7 +43,7 @@ interface Props {
   trip: Trip | null
   recentActivities: (ItineraryActivity & { day: any })[]
   recentExpenses: (Expense & { paid_by_profile: Profile })[]
-  members: (TripMember & { profile: Profile })[]
+  members: MemberWithProfile[]
   unreadCount: number
   recentNotifications: any[]
 }
@@ -81,44 +87,71 @@ export default function DashboardClient({
   const firstName = profile?.full_name?.split(' ')[0] ?? 'Traveler'
   const [feed, setFeed] = useState<any[]>(recentNotifications)
   const [stats, setStats] = useState<any>(null)
-  const [memberList, setMemberList] = useState(members)
-  const [membersHydrated, setMembersHydrated] = useState(members.length > 0)
+  const [memberList, setMemberList] = useState(() => uniqueMembers(members))
+  const [memberDataState, setMemberDataState] = useState<'loading' | 'ready' | 'unavailable'>(members.length > 0 ? 'ready' : 'loading')
   const { currency } = useCurrencyPreference()
   const { convert } = useCurrencyConversion()
   const connectionStatus = useConnectivityStore((state) => state.status)
   const tripId = tripMember?.trip_id
-  const isOffline = connectionStatus === 'offline' || (typeof navigator !== 'undefined' && !navigator.onLine)
+  const isOffline = connectionStatus === 'offline'
 
   useEffect(() => {
     let active = true
 
     const hydrateMembers = async () => {
       if (!profile?.id || !tripId) {
-        if (active) setMembersHydrated(true)
+        if (active) setMemberDataState('unavailable')
         return
       }
 
       if (members.length > 0) {
         if (active) {
-          setMemberList(members)
-          setMembersHydrated(true)
+          setMemberList(uniqueMembers(members))
+          setMemberDataState('ready')
         }
-        await writeSnapshot(profile.id, tripId, 'members', members)
+        await writeSnapshot(profile.id, tripId, 'members', uniqueMembers(members))
         return
       }
 
-      const cachedMembers = await readSnapshot<(TripMember & { profile: Profile })[]>(profile.id, tripId, 'members')
-      if (active && cachedMembers) setMemberList(cachedMembers)
-      if (active) setMembersHydrated(true)
+      const cachedMembers = await readSnapshot<MemberWithProfile[]>(profile.id, tripId, 'members')
+      if (active && cachedMembers) {
+        setMemberList(uniqueMembers(cachedMembers))
+        setMemberDataState('ready')
+      }
+
+      // Server rendering can receive an empty relation during a session/RLS
+      // refresh. Confirm it once for this mount instead of showing a false 0.
+      if (!canAttemptNetwork()) {
+        if (active && !cachedMembers) setMemberDataState('unavailable')
+        return
+      }
+
+      const { data, error } = await createClient()
+        .from('trip_members')
+        .select('*, profile:profiles!user_id(*)')
+        .eq('trip_id', tripId)
+
+      if (!active) return
+      if (error) {
+        if (!cachedMembers) setMemberDataState('unavailable')
+        return
+      }
+
+      const refreshedMembers = uniqueMembers((data ?? []) as MemberWithProfile[])
+      setMemberList(refreshedMembers)
+      setMemberDataState('ready')
+      await writeSnapshot(profile.id, tripId, 'members', refreshedMembers)
     }
 
     void hydrateMembers()
     return () => { active = false }
   }, [profile?.id, tripId, members])
 
-  const onlineUserIds = useTripPresence(tripId, profile?.id, memberList.map((member) => member.user_id))
-  const memberCount = memberList.length
+  const registeredMemberIds = useMemo(() => memberList.map((member) => member.user_id), [memberList])
+  const onlineUserIds = useTripPresence(tripId, profile?.id, registeredMemberIds)
+  const memberCount = registeredMemberIds.length
   const onlineMemberCount = onlineUserIds.size
+  const membersReady = memberDataState === 'ready'
 
   // Fetch aggregated stats
   const fetchStats = async () => {
@@ -369,7 +402,7 @@ export default function DashboardClient({
                   <p className="text-[10px] text-white/50 uppercase tracking-wider font-bold">Travel Members</p>
                   <p className="text-xs font-bold text-white mt-1 flex items-center gap-1.5">
                     <Users size={11} className="text-cyan-400 shrink-0" />
-                    <span className="truncate">{membersHydrated ? `${memberCount} ${memberCount === 1 ? 'Member' : 'Members'}` : 'Loading…'}</span>
+                    <span className="truncate">{membersReady ? `${memberCount} ${memberCount === 1 ? 'Member' : 'Members'}` : memberDataState === 'unavailable' ? '—' : 'Loading…'}</span>
                   </p>
                 </div>
                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5 flex flex-col justify-center">
@@ -377,7 +410,7 @@ export default function DashboardClient({
                   <p className="text-xs font-bold text-white mt-1 flex items-center gap-1.5">
                     <span className={cn('w-2 h-2 rounded-full shrink-0', isOffline ? 'bg-slate-400' : 'bg-emerald-400 animate-pulse')} />
                     <span className="truncate">
-                      {!membersHydrated ? 'Loading…' : isOffline ? 'Offline' : `${onlineMemberCount}/${memberCount} Online`}
+                      {!membersReady ? memberDataState === 'unavailable' ? '—' : 'Loading…' : isOffline ? 'Offline' : `${onlineMemberCount}/${memberCount} Online`}
                     </span>
                   </p>
                 </div>
