@@ -27,6 +27,7 @@ import type { MemberRole } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/lib/stores/useUIStore'
 import { useOnlinePresence } from '@/lib/hooks/useOnlinePresence'
+import SyncStatus from './SyncStatus'
 
 const desktopNavItems = [
   { href: '/dashboard', label: 'Home', icon: LayoutDashboard, description: 'Overview' },
@@ -288,6 +289,7 @@ export default function AppShell({ children, tripId, userRole }: AppShellProps) 
           <Plus size={26} />
         </button>
       )}
+      <SyncStatus />
     </div>
   )
 }

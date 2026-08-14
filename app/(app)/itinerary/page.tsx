@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { motion, AnimatePresence, Reorder } from 'framer-motion'
-import { Plus, Clock, MapPin, GripVertical, Trash2, Edit2, X, Loader2, Timer, Sparkles, CalendarDays } from 'lucide-react'
+import { Plus, Clock, MapPin, GripVertical, Trash2, Edit2, X, Loader2, Timer, Sparkles, CalendarDays, Upload } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,13 +14,17 @@ import { cn, formatTime } from '@/lib/utils'
 import type { ItineraryActivity } from '@/lib/types'
 import { searchPlaces, getCategoryIcon, getAddressString } from '@/lib/taiwanPlacesUtils'
 import type { TaiwanPlace } from '@/lib/taiwanPlaces'
+import ItineraryImportSheet from '@/components/itinerary/ItineraryImportSheet'
+import ItinerarySheetSelector from '@/components/itinerary/ItinerarySheetSelector'
+import { dayNumberForDate, importBatchFingerprint, parseItineraryWorksheet, readItineraryWorkbook, toImportedActivities, type ItineraryWorkbook, type ParsedItineraryImport } from '@/lib/itinerary-import'
+import { readTripContext } from '@/lib/offline/repository'
 
 const DAY_LABELS = [
-  { day: 1, date: 'Nov 21', label: 'Arrival', emoji: '🛬' },
-  { day: 2, date: 'Nov 22', label: 'Taipei City', emoji: '🗼' },
-  { day: 3, date: 'Nov 23', label: 'Old Streets', emoji: '🏮' },
-  { day: 4, date: 'Nov 24', label: 'Nature Scenic', emoji: '⛰️' },
-  { day: 5, date: 'Nov 25', label: 'Local Food', emoji: '🍜' },
+  { day: 1, date: 'Nov 21', label: 'Departure', emoji: '🛬' },
+  { day: 2, date: 'Nov 22', label: 'Qingtiangang Grassland and Taipei City', emoji: '🗼' },
+  { day: 3, date: 'Nov 23', label: 'North Coast Trip', emoji: '🏮' },
+  { day: 4, date: 'Nov 24', label: 'Taichung Trip', emoji: '⛰️' },
+  { day: 5, date: 'Nov 25', label: 'Keelung Trip', emoji: '🍜' },
   { day: 6, date: 'Nov 26', label: 'Departure', emoji: '🛫' },
 ]
 
@@ -82,7 +86,7 @@ const DAILY_SUGGESTIONS: Record<number, { title: string; description: string; st
 }
 
 export default function ItineraryPage() {
-  const { days, isLoading, fetchItinerary, addActivity, updateActivity, deleteActivity, reorderActivities, subscribeToChanges } = useItineraryStore()
+  const { days, isLoading, fetchItinerary, addActivity, updateActivity, deleteActivity, reorderActivities, importActivities, subscribeToChanges } = useItineraryStore()
   const { places, fetchPlaces, addPlace } = usePlacesStore()
   const isAddActivityOpen = useUIStore(s => s.isAddActivityOpen)
   const openAddActivity = useUIStore(s => s.openAddActivity)
@@ -98,6 +102,12 @@ export default function ItineraryPage() {
   const [placeSearchQuery, setPlaceSearchQuery] = useState('')
   const [showPlaceSuggestions, setShowPlaceSuggestions] = useState(false)
   const [selectedPreset, setSelectedPreset] = useState<TaiwanPlace | null>(null)
+  const [parsedImport, setParsedImport] = useState<ParsedItineraryImport | null>(null)
+  const [importWorkbook, setImportWorkbook] = useState<ItineraryWorkbook | null>(null)
+  const [selectedWorksheetName, setSelectedWorksheetName] = useState<string | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [isImporting, setIsImporting] = useState(false)
+  const importInputRef = useRef<HTMLInputElement>(null)
 
   const { register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<ActivityFormValues>({
     resolver: zodResolver(activitySchema) as any,
@@ -136,17 +146,21 @@ export default function ItineraryPage() {
 
     const init = async () => {
       const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
+      const { data: { user: verifiedUser } } = await supabase.auth.getUser()
+      const { data: { session } } = await supabase.auth.getSession()
+      const user = verifiedUser ?? session?.user
       if (!active || !user) return
       setUserId(user.id)
       const { data: member } = await supabase.from('trip_members').select('trip_id').eq('user_id', user.id).single()
+      const cachedTripId = !member ? await readTripContext(user.id) : undefined
+      const activeTripId = member?.trip_id ?? cachedTripId
+      if (!active || !activeTripId) return
+      setTripId(activeTripId)
+
+      await Promise.all([fetchItinerary(activeTripId, user.id), fetchPlaces(activeTripId, user.id)])
+
       if (!active || !member) return
-      setTripId(member.trip_id)
-
-      await Promise.all([fetchItinerary(member.trip_id), fetchPlaces(member.trip_id)])
-
-      if (!active) return
-      unsubscribe = subscribeToChanges(member.trip_id)
+      unsubscribe = subscribeToChanges(activeTripId, user.id)
     }
     init()
 
@@ -171,7 +185,7 @@ export default function ItineraryPage() {
   const onReorder = async (newActivities: ItineraryActivity[]) => {
     setLocalActivities(newActivities)
     if (currentDay) {
-      await reorderActivities(currentDay.id, newActivities)
+      await reorderActivities(currentDay.id, newActivities, userId ?? undefined)
     }
   }
 
@@ -211,7 +225,7 @@ export default function ItineraryPage() {
       day_id: currentDay.id,
     }
     if (editingActivity) {
-      await updateActivity(editingActivity, payload)
+      await updateActivity(editingActivity, payload, userId)
     } else {
       await addActivity(tripId, userId, payload)
     }
@@ -261,6 +275,55 @@ export default function ItineraryPage() {
     openAddActivity()
   }
 
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setImportError(null)
+    const workbook = await readItineraryWorkbook(file)
+    if ('error' in workbook) { setImportError(workbook.error); return }
+    setImportWorkbook(workbook)
+    const firstSheet = workbook.sheets[0]
+    if (workbook.sheets.length === 1 && firstSheet) {
+      selectImportWorksheet(workbook, firstSheet.name)
+    }
+  }
+
+  const selectImportWorksheet = (workbook: ItineraryWorkbook, worksheetName: string): string | undefined => {
+    const parsed = parseItineraryWorksheet(workbook, worksheetName)
+    if (parsed.error) return parsed.error
+    const detectedDay = dayNumberForDate(parsed.detectedDate)
+    setSelectedDay(detectedDay ?? selectedDay)
+    const existing = detectedDay ? days.find((day) => day.day_number === detectedDay)?.activities ?? [] : currentDay?.activities ?? []
+    const rows = parsed.rows.map((row) => {
+      const duplicate = existing.some((activity) => activity.title.trim().toLowerCase() === row.title.trim().toLowerCase() && activity.start_time === row.startTime)
+      return duplicate ? { ...row, warnings: [...row.warnings, 'Possible duplicate' as const] } : row
+    })
+    setSelectedWorksheetName(worksheetName)
+    setParsedImport({ ...parsed, rows })
+    return undefined
+  }
+
+  const closeImport = () => {
+    setParsedImport(null)
+    setImportWorkbook(null)
+    setSelectedWorksheetName(null)
+  }
+
+  const confirmImport = async (rows: NonNullable<ParsedItineraryImport['rows']>, dayNumber: number, behavior: 'add' | 'replace') => {
+    if (!tripId || !userId) return
+    const targetDay = days.find((day) => day.day_number === dayNumber)
+    if (!targetDay) { setImportError('This trip day is not available yet.'); return }
+    setIsImporting(true)
+    const activities = toImportedActivities(rows).map((activity, index) => ({
+      ...activity,
+      place_id: rows[index].locationName ? places.find((place) => place.name.trim().toLowerCase() === rows[index].locationName!.trim().toLowerCase())?.id ?? null : null,
+    }))
+    const applied = await importActivities(tripId, userId, targetDay.id, activities, behavior, importBatchFingerprint(parsedImport?.worksheetName ?? 'itinerary', dayNumber, rows))
+    setIsImporting(false)
+    if (applied) { setSelectedDay(dayNumber); closeImport() }
+  }
+
 
   return (
     <div className="min-h-dvh pb-32">
@@ -278,8 +341,8 @@ export default function ItineraryPage() {
                   onClick={() => setSelectedDay(d.day)}
                   className={cn(
                     'flex flex-col items-start gap-1 px-4 py-3 rounded-2xl shrink-0 transition-all duration-300 relative border overflow-hidden min-w-[105px]',
-                    isSelected 
-                      ? 'bg-gradient-to-br from-blue-500/25 to-cyan-500/25 border-blue-500/40 text-white shadow-[0_8px_30px_rgb(59,130,246,0.15)] backdrop-blur-md' 
+                    isSelected
+                      ? 'bg-gradient-to-br from-blue-500/25 to-cyan-500/25 border-blue-500/40 text-white shadow-[0_8px_30px_rgb(59,130,246,0.15)] backdrop-blur-md'
                       : 'glass-card border-transparent text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                   )}
                 >
@@ -292,10 +355,10 @@ export default function ItineraryPage() {
                     <span className="text-sm">{d.emoji}</span>
                   </div>
                   <span className={cn('text-sm font-bold', isSelected ? 'text-white' : 'text-slate-800 dark:text-slate-100')}>Day {d.day}</span>
-                  
+
                   {count > 0 && (
                     <span className={cn(
-                      'text-[9px] font-medium px-2 py-0.5 rounded-full mt-1', 
+                      'text-[9px] font-medium px-2 py-0.5 rounded-full mt-1',
                       isSelected ? 'bg-blue-500/35 text-blue-200 border border-blue-400/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                     )}>
                       {count} {count === 1 ? 'stop' : 'stops'}
@@ -314,9 +377,9 @@ export default function ItineraryPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-2xl">{DAY_LABELS[selectedDay-1]?.emoji}</span>
+              <span className="text-2xl">{DAY_LABELS[selectedDay - 1]?.emoji}</span>
               <h2 className="text-2xl font-black bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
-                Day {selectedDay} — {DAY_LABELS[selectedDay-1]?.label}
+                Day {selectedDay} — {DAY_LABELS[selectedDay - 1]?.label}
               </h2>
             </div>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -324,14 +387,11 @@ export default function ItineraryPage() {
             </p>
           </div>
 
-          {localActivities.length > 0 && (
-            <button
-              onClick={() => { reset(); setEditingActivity(null); openAddActivity() }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-xs font-semibold self-start md:self-auto transition-colors"
-            >
-              <Plus size={14} /> Add stop
-            </button>
-          )}
+          <div className="flex items-center gap-2 self-start md:self-auto">
+            <input ref={importInputRef} onChange={handleImportFile} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" />
+            <button onClick={() => importInputRef.current?.click()} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-xs font-semibold transition-colors"><Upload size={14} /> Import itinerary</button>
+            {localActivities.length > 0 && <button onClick={() => { reset(); setEditingActivity(null); openAddActivity() }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-xs font-semibold transition-colors"><Plus size={14} /> Add stop</button>}
+          </div>
         </div>
 
         {/* Timeline Activities */}
@@ -340,14 +400,14 @@ export default function ItineraryPage() {
             <Loader2 size={28} className="text-blue-500 animate-spin" />
           </div>
         ) : localActivities.length === 0 ? (
-          <motion.div 
-            initial={{ opacity: 0, y: 15 }} 
-            animate={{ opacity: 1, y: 0 }} 
+          <motion.div
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
             className="flex flex-col items-center py-12 px-6 text-center glass-card relative overflow-hidden"
           >
             {/* Background soft glow */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-48 bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
-            
+
             <div className="w-16 h-16 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mb-5">
               <CalendarDays size={28} className="text-blue-400" />
             </div>
@@ -355,8 +415,8 @@ export default function ItineraryPage() {
             <p className="text-slate-500 dark:text-slate-400 text-sm max-w-sm mb-6 leading-relaxed">
               Explore night markets, historic streets, or scenic routes. Add stops to your Day {selectedDay} schedule.
             </p>
-            <button 
-              onClick={() => { reset(); setEditingActivity(null); openAddActivity() }} 
+            <button
+              onClick={() => { reset(); setEditingActivity(null); openAddActivity() }}
               className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-sm font-semibold shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all active:scale-[0.98] mb-8"
             >
               <Plus size={16} /> Create Custom Activity
@@ -390,10 +450,10 @@ export default function ItineraryPage() {
             {/* Vertical connecting line */}
             <div className="absolute left-6 md:left-28 top-6 bottom-6 w-0.5 bg-gradient-to-b from-blue-500/40 via-cyan-500/30 to-slate-500/10 rounded-full" />
 
-            <Reorder.Group 
-              axis="y" 
-              values={localActivities} 
-              onReorder={onReorder} 
+            <Reorder.Group
+              axis="y"
+              values={localActivities}
+              onReorder={onReorder}
               className="space-y-4"
             >
               {localActivities.map((activity, idx) => {
@@ -459,7 +519,7 @@ export default function ItineraryPage() {
                           </div>
 
                           <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm leading-snug">{activity.title}</h3>
-                          
+
                           {activity.place && (
                             <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-1.5 font-medium">
                               <MapPin size={12} className="text-red-400 shrink-0" /> {activity.place.name}
@@ -474,15 +534,15 @@ export default function ItineraryPage() {
 
                         {/* Hover visible Actions */}
                         <div className="flex flex-col gap-1.5 shrink-0 self-start">
-                          <button 
-                            onClick={() => handleEdit(activity)} 
+                          <button
+                            onClick={() => handleEdit(activity)}
                             className="w-8 h-8 rounded-xl bg-slate-500/5 hover:bg-blue-500/15 border border-transparent hover:border-blue-500/20 flex items-center justify-center text-slate-400 hover:text-blue-400 transition-all"
                             title="Edit activity"
                           >
                             <Edit2 size={13} />
                           </button>
-                          <button 
-                            onClick={() => setDeletingActivity(activity.id)} 
+                          <button
+                            onClick={() => setDeletingActivity(activity.id)}
                             className="w-8 h-8 rounded-xl bg-slate-500/5 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/20 flex items-center justify-center text-slate-400 hover:text-rose-400 transition-all"
                             title="Delete activity"
                           >
@@ -503,17 +563,17 @@ export default function ItineraryPage() {
       <AnimatePresence>
         {isAddActivityOpen && (
           <>
-            <motion.div 
-              initial={{ opacity: 0 }} 
-              animate={{ opacity: 1 }} 
-              exit={{ opacity: 0 }} 
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" 
-              onClick={() => { closeAddActivity(); reset(); setEditingActivity(null) }} 
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+              onClick={() => { closeAddActivity(); reset(); setEditingActivity(null) }}
             />
-            <motion.div 
-              initial={{ y: '100%' }} 
-              animate={{ y: 0 }} 
-              exit={{ y: '100%' }} 
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
               drag="y"
               dragListener={false}
               dragConstraints={{ top: 0 }}
@@ -521,7 +581,7 @@ export default function ItineraryPage() {
               onDragEnd={(_e, info) => {
                 if (info.offset.y > 80) { closeAddActivity(); reset(); setEditingActivity(null) }
               }}
-              transition={{ type: 'spring', stiffness: 350, damping: 38 }} 
+              transition={{ type: 'spring', stiffness: 350, damping: 38 }}
               className="bottom-sheet glass-panel"
             >
               {/* Drag handle — only this triggers drag */}
@@ -539,14 +599,14 @@ export default function ItineraryPage() {
                   <h2 className="text-lg font-black text-slate-800 dark:text-white">
                     {editingActivity ? 'Edit Activity Stop' : `Add to Day ${selectedDay}`}
                   </h2>
-                  <button 
-                    onClick={() => { closeAddActivity(); reset(); setEditingActivity(null) }} 
+                  <button
+                    onClick={() => { closeAddActivity(); reset(); setEditingActivity(null) }}
                     className="w-9 h-9 rounded-full bg-slate-500/10 hover:bg-slate-500/20 flex items-center justify-center text-slate-400 transition-colors"
                   >
                     <X size={18} />
                   </button>
                 </div>
-                
+
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                   <div>
                     <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1.5">Activity Title *</label>
@@ -678,23 +738,23 @@ export default function ItineraryPage() {
         {deletingActivity && (
           <>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: '-40%' }} 
-              animate={{ opacity: 1, scale: 1, y: '-50%' }} 
-              exit={{ opacity: 0, scale: 0.95, y: '-40%' }} 
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: '-40%' }}
+              animate={{ opacity: 1, scale: 1, y: '-50%' }}
+              exit={{ opacity: 0, scale: 0.95, y: '-40%' }}
               className="fixed left-6 right-6 md:left-1/2 top-1/2 md:-translate-x-1/2 z-50 md:w-[400px] glass-panel border border-rose-500/20 rounded-3xl p-6 shadow-xl"
             >
               <h3 className="text-lg font-bold text-slate-800 dark:text-white text-center mb-1">Delete Stop?</h3>
               <p className="text-sm text-slate-500 dark:text-slate-400 text-center mb-6">This will remove this activity from your itinerary.</p>
               <div className="grid grid-cols-2 gap-3">
-                <button 
-                  onClick={() => setDeletingActivity(null)} 
+                <button
+                  onClick={() => setDeletingActivity(null)}
                   className="py-3 rounded-2xl bg-slate-500/10 hover:bg-slate-500/20 text-slate-700 dark:text-slate-300 font-semibold text-xs transition-colors"
                 >
                   Cancel
                 </button>
-                <button 
-                  onClick={() => { deleteActivity(deletingActivity); setDeletingActivity(null) }} 
+                <button
+                  onClick={() => { void deleteActivity(deletingActivity, userId ?? undefined); setDeletingActivity(null) }}
                   className="py-3 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-semibold text-xs shadow-lg shadow-rose-500/20 transition-all"
                 >
                   Delete
@@ -704,6 +764,9 @@ export default function ItineraryPage() {
           </>
         )}
       </AnimatePresence>
+      {importError && <div className="fixed z-[65] bottom-24 left-4 right-4 lg:left-auto lg:right-6 lg:w-96 rounded-2xl border border-rose-400/25 bg-slate-950/95 p-4 shadow-xl text-xs text-rose-100 flex justify-between gap-3"><span>{importError}</span><button onClick={() => setImportError(null)}><X size={15} /></button></div>}
+      {importWorkbook && !parsedImport && <ItinerarySheetSelector workbook={importWorkbook} initialSheetName={selectedWorksheetName ?? undefined} onCancel={closeImport} onContinue={(worksheetName) => selectImportWorksheet(importWorkbook, worksheetName)} />}
+      {parsedImport && <ItineraryImportSheet key={`${parsedImport.worksheetName}:${parsedImport.rows.map((row) => row.id).join(':')}`} parsed={parsedImport} initialDay={dayNumberForDate(parsedImport.detectedDate) ?? selectedDay} existingCounts={Object.fromEntries(days.map((day) => [day.day_number, day.activities?.length ?? 0]))} isImporting={isImporting} onClose={closeImport} onChangeSheet={importWorkbook && importWorkbook.sheets.length > 1 ? () => setParsedImport(null) : undefined} onConfirm={confirmImport} />}
     </div>
   )
 }

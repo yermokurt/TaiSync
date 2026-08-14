@@ -122,10 +122,10 @@ export default function PlacesPage() {
       if (!active || !member) return
       setTripId(member.trip_id)
 
-      await fetchPlaces(member.trip_id)
+      await fetchPlaces(member.trip_id, user.id)
 
       if (!active) return
-      unsubscribe = subscribeToChanges(member.trip_id)
+      unsubscribe = subscribeToChanges(member.trip_id, user.id)
     }
     init()
 
@@ -158,7 +158,7 @@ export default function PlacesPage() {
       longitude: data.longitude,
     }
     if (editingPlace) {
-      await updatePlace(editingPlace, payload)
+      await updatePlace(editingPlace, payload, userId)
     } else {
       await addPlace(tripId, userId, payload)
     }
@@ -182,7 +182,7 @@ export default function PlacesPage() {
   }
 
   const handleDelete = async (id: string) => {
-    await deletePlace(id)
+    await deletePlace(id, userId ?? undefined)
     setDeletingPlace(null)
   }
 

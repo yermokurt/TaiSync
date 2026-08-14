@@ -3,6 +3,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { createClient } from '@/lib/supabase/client'
+import { canAttemptNetwork } from '@/lib/offline/connectivity'
+import { readSnapshot, writeSnapshot } from '@/lib/offline/repository'
 
 export interface ExchangeState {
   rate: number
@@ -27,6 +29,11 @@ export const useExchangeStore = create<ExchangeState>()(
 
       fetchExchangeRate: async () => {
         set({ isLoading: true })
+        const cached = await readSnapshot<{ rate: number; fetchedAt: string | null }>('public', 'currency', 'exchange_rate')
+        if (cached) {
+          set({ rate: cached.rate, lastUpdated: cached.fetchedAt, isOfflineMode: !canAttemptNetwork(), isLoading: false })
+        }
+        if (!canAttemptNetwork()) return
         const supabase = createClient()
         try {
           const { data, error } = await supabase
@@ -50,6 +57,7 @@ export const useExchangeStore = create<ExchangeState>()(
             isOfflineMode: false,
             isLoading: false,
           })
+          await writeSnapshot('public', 'currency', 'exchange_rate', { rate: Number(data.rate), fetchedAt: data.fetched_at })
         } catch {
           // Fetch failed (network disconnect/offline)
           set({ isOfflineMode: true, isLoading: false })

@@ -14,7 +14,6 @@ import {
   Clock,
   Users,
   Activity,
-  Plane,
   Hotel,
   CheckSquare,
   Square,
@@ -27,6 +26,9 @@ import { formatCurrency, getDaysUntilTrip, cn } from '@/lib/utils'
 import { createClient } from '@/lib/supabase/client'
 import { useCurrencyPreference } from '@/lib/hooks/useCurrencyPreference'
 import { useCurrencyConversion } from '@/lib/hooks/useCurrencyConversion'
+import { useTripPresence } from '@/lib/hooks/useTripPresence'
+import { useConnectivityStore } from '@/lib/offline/connectivity'
+import { readSnapshot, writeSnapshot } from '@/lib/offline/repository'
 import type { Profile, TripMember, Trip, ItineraryActivity, Expense } from '@/lib/types'
 
 interface Props {
@@ -69,6 +71,7 @@ const itemVariants: Variants = {
 
 export default function DashboardClient({
   profile,
+  tripMember,
   recentActivities,
   recentExpenses,
   members,
@@ -78,8 +81,44 @@ export default function DashboardClient({
   const firstName = profile?.full_name?.split(' ')[0] ?? 'Traveler'
   const [feed, setFeed] = useState<any[]>(recentNotifications)
   const [stats, setStats] = useState<any>(null)
+  const [memberList, setMemberList] = useState(members)
+  const [membersHydrated, setMembersHydrated] = useState(members.length > 0)
   const { currency } = useCurrencyPreference()
   const { convert } = useCurrencyConversion()
+  const connectionStatus = useConnectivityStore((state) => state.status)
+  const tripId = tripMember?.trip_id
+  const isOffline = connectionStatus === 'offline' || (typeof navigator !== 'undefined' && !navigator.onLine)
+
+  useEffect(() => {
+    let active = true
+
+    const hydrateMembers = async () => {
+      if (!profile?.id || !tripId) {
+        if (active) setMembersHydrated(true)
+        return
+      }
+
+      if (members.length > 0) {
+        if (active) {
+          setMemberList(members)
+          setMembersHydrated(true)
+        }
+        await writeSnapshot(profile.id, tripId, 'members', members)
+        return
+      }
+
+      const cachedMembers = await readSnapshot<(TripMember & { profile: Profile })[]>(profile.id, tripId, 'members')
+      if (active && cachedMembers) setMemberList(cachedMembers)
+      if (active) setMembersHydrated(true)
+    }
+
+    void hydrateMembers()
+    return () => { active = false }
+  }, [profile?.id, tripId, members])
+
+  const onlineUserIds = useTripPresence(tripId, profile?.id, memberList.map((member) => member.user_id))
+  const memberCount = memberList.length
+  const onlineMemberCount = onlineUserIds.size
 
   // Fetch aggregated stats
   const fetchStats = async () => {
@@ -210,11 +249,7 @@ export default function DashboardClient({
 
   // Stats derivations
   const tripReadiness = stats?.tripReadinessScore ?? 82
-  const flightSummary = stats?.flights?.added 
-    ? `${stats.flights.confirmedCount}/${stats.flights.totalCount} Confirmed`
-    : '6/6 Confirmed'
-
-  const squadList = stats?.squad ?? members.map((m, idx) => {
+  const squadList = stats?.squad ?? memberList.map((m, idx) => {
     const uId = m.user_id
     const idHash = uId.split('-').reduce((acc: number, val: string) => acc + val.charCodeAt(0), 0)
     return {
@@ -331,17 +366,19 @@ export default function DashboardClient({
                   </p>
                 </div>
                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5 flex flex-col justify-center">
-                  <p className="text-[10px] text-white/50 uppercase tracking-wider font-bold">Flights</p>
+                  <p className="text-[10px] text-white/50 uppercase tracking-wider font-bold">Travel Members</p>
                   <p className="text-xs font-bold text-white mt-1 flex items-center gap-1.5">
-                    <Plane size={11} className="text-cyan-400 shrink-0" />
-                    <span className="truncate">{flightSummary}</span>
+                    <Users size={11} className="text-cyan-400 shrink-0" />
+                    <span className="truncate">{membersHydrated ? `${memberCount} ${memberCount === 1 ? 'Member' : 'Members'}` : 'Loading…'}</span>
                   </p>
                 </div>
                 <div className="bg-white/5 p-3 rounded-2xl border border-white/5 flex flex-col justify-center">
                   <p className="text-[10px] text-white/50 uppercase tracking-wider font-bold">Group</p>
                   <p className="text-xs font-bold text-white mt-1 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                    <span className="truncate">{members.filter(m => m.profile?.is_online).length}/{members.length} Online</span>
+                    <span className={cn('w-2 h-2 rounded-full shrink-0', isOffline ? 'bg-slate-400' : 'bg-emerald-400 animate-pulse')} />
+                    <span className="truncate">
+                      {!membersHydrated ? 'Loading…' : isOffline ? 'Offline' : `${onlineMemberCount}/${memberCount} Online`}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -364,7 +401,7 @@ export default function DashboardClient({
               <div className="space-y-3">
                 {squadList.map((member: any, idx: number) => {
                   const isOwner = member.role === 'owner'
-                  const isOnline = member.profile?.is_online
+                  const isOnline = !isOffline && onlineUserIds.has(member.user_id)
 
                   return (
                     <div

@@ -212,8 +212,8 @@ export default function MapPage() {
       await Promise.all([
         fetchLocations(member.trip_id),
         fetchMeetupPoints(member.trip_id),
-        fetchPlaces(member.trip_id),
-        fetchItinerary(member.trip_id),
+        fetchPlaces(member.trip_id, user.id),
+        fetchItinerary(member.trip_id, user.id),
       ])
 
       if (!active) return
