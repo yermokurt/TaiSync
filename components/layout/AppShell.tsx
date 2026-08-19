@@ -140,17 +140,13 @@ export default function AppShell({ children, tripId, userRole }: AppShellProps) 
       {/* Desktop Left Sidebar Navigation */}
       <aside className="hidden lg:flex w-72 flex-col border-r border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-md p-6 fixed top-0 left-0 h-screen shrink-0 z-20">
         {/* Brand Logo & Name */}
-        <div className="flex items-center gap-3.5 mb-8 select-none">
-          <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-md ring-2 ring-primary/25 shrink-0">
+        <div className="mb-8 select-none">
+          <div className="h-14 w-40 overflow-hidden">
             <img
-              src="/TaiSync_Logo.png"
+              src="/TaiSyncLogoV2.png"
               alt="TaiSync"
-              className="w-full h-full object-cover"
+              className="h-full w-full object-cover object-center"
             />
-          </div>
-          <div>
-            <h1 className="text-xl font-black text-gray-800 dark:text-white tracking-tight leading-none">TaiSync</h1>
-            <p className="text-[10px] text-gray-400 dark:text-gray-500 font-bold uppercase tracking-wider mt-1">Taiwan Trip 2026</p>
           </div>
         </div>
 

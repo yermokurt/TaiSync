@@ -95,6 +95,7 @@ export default function ItineraryPage() {
   const [tripId, setTripId] = useState<string | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
   const [selectedDay, setSelectedDay] = useState(1)
+  const [isReordering, setIsReordering] = useState(false)
   const [editingActivity, setEditingActivity] = useState<string | null>(null)
   const [deletingActivity, setDeletingActivity] = useState<string | null>(null)
   const [localActivities, setLocalActivities] = useState<ItineraryActivity[]>([])
@@ -183,6 +184,7 @@ export default function ItineraryPage() {
   }, [currentDay])
 
   const onReorder = async (newActivities: ItineraryActivity[]) => {
+    if (!isReordering) return
     setLocalActivities(newActivities)
     if (currentDay) {
       await reorderActivities(currentDay.id, newActivities, userId ?? undefined)
@@ -338,7 +340,7 @@ export default function ItineraryPage() {
               return (
                 <button
                   key={d.day}
-                  onClick={() => setSelectedDay(d.day)}
+                  onClick={() => { setSelectedDay(d.day); setIsReordering(false) }}
                   className={cn(
                     'flex flex-col items-start gap-1 px-4 py-3 rounded-2xl shrink-0 transition-all duration-300 relative border overflow-hidden min-w-[105px]',
                     isSelected
@@ -383,12 +385,30 @@ export default function ItineraryPage() {
               </h2>
             </div>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              {localActivities.length === 0 ? 'No activities planned yet' : `${localActivities.length} adventure stops planned · Drag handles to rearrange`}
+              {localActivities.length === 0
+                ? 'No activities planned yet'
+                : isReordering
+                  ? `${localActivities.length} adventure stops planned · Drag to rearrange`
+                  : `${localActivities.length} adventure stops planned · Locked until you edit order`}
             </p>
           </div>
 
           <div className="flex items-center gap-2 self-start md:self-auto">
             <input ref={importInputRef} onChange={handleImportFile} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" />
+            {localActivities.length > 0 && (
+              <button
+                onClick={() => setIsReordering((editing) => !editing)}
+                aria-pressed={isReordering}
+                className={cn(
+                  'flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold transition-colors',
+                  isReordering
+                    ? 'bg-blue-500 text-white border-blue-400 shadow-sm shadow-blue-500/20'
+                    : 'bg-slate-500/10 hover:bg-slate-500/20 border-slate-400/20 text-slate-300'
+                )}
+              >
+                <Edit2 size={14} /> {isReordering ? 'Done' : 'Edit order'}
+              </button>
+            )}
             <button onClick={() => importInputRef.current?.click()} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-xs font-semibold transition-colors"><Upload size={14} /> Import itinerary</button>
             {localActivities.length > 0 && <button onClick={() => { reset(); setEditingActivity(null); openAddActivity() }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-xs font-semibold transition-colors"><Plus size={14} /> Add stop</button>}
           </div>
@@ -459,7 +479,7 @@ export default function ItineraryPage() {
               {localActivities.map((activity, idx) => {
                 const startTime = activity.start_time ? formatTime(activity.start_time) : null;
                 return (
-                  <Reorder.Item key={activity.id} value={activity}>
+                  <Reorder.Item key={activity.id} value={activity} dragListener={isReordering}>
                     <motion.div
                       initial={{ opacity: 0, y: 12 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -499,8 +519,11 @@ export default function ItineraryPage() {
                       {/* The Main Card */}
                       <div className="flex-1 glass-card border-white/5 dark:border-white/10 hover:border-blue-500/20 p-4.5 flex gap-3.5 shadow-sm hover:shadow-md transition-all">
                         {/* Drag handle */}
-                        <div className="flex flex-col items-center justify-center shrink-0 text-slate-400 hover:text-slate-300 transition-colors">
-                          <GripVertical size={18} className="cursor-grab active:cursor-grabbing" />
+                        <div className={cn(
+                          'flex flex-col items-center justify-center shrink-0 transition-colors',
+                          isReordering ? 'text-slate-300' : 'text-slate-600'
+                        )}>
+                          <GripVertical size={18} className={isReordering ? 'cursor-grab active:cursor-grabbing' : 'cursor-not-allowed'} />
                         </div>
 
                         {/* Card Content details */}
